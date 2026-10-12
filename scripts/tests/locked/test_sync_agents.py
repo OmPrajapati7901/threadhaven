@@ -10,9 +10,6 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "sync_agents.py"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-BEGIN = "# BEGIN GENERATED AGENTS: edit .agents/agents/ and run `just sync-agents`"
-END = "# END GENERATED AGENTS"
-
 DEMO = """+++
 name = "demo-reviewer"
 description = "Reviews demo code. Use for demo changes."
@@ -54,18 +51,10 @@ OPENCODE = (
 )
 
 CODEX = (
-    "sandbox_mode = \"read-only\"\n\ndeveloper_instructions = '''\n> Overrides.\n\n## Body\n'''\n"
-)
-
-CONFIG_BEFORE = (
-    f"[features]\nmulti_agent = true\n\n{BEGIN}\nstale = true\n{END}\n\n[tail]\nkeep = 1\n"
-)
-
-CONFIG_AFTER = (
-    f"[features]\nmulti_agent = true\n\n{BEGIN}\n\n"
-    '[agents.demo_reviewer]\ndescription = "Reviews demo code. Use for demo changes."\n'
-    'config_file = "agents/demo-reviewer.toml"\n\n'
-    f"{END}\n\n[tail]\nkeep = 1\n"
+    'name = "demo_reviewer"\n'
+    'description = "Reviews demo code. Use for demo changes."\n'
+    'sandbox_mode = "read-only"\n'
+    "developer_instructions = '''\n> Overrides.\n\n## Body\n'''\n"
 )
 
 
@@ -84,8 +73,6 @@ def make_root(tmp_path: Path, sources: dict[str, str]) -> Path:
     (tmp_path / ".agents" / "agents").mkdir(parents=True)
     for name, text in sources.items():
         (tmp_path / ".agents" / "agents" / f"{name}.md").write_text(text, encoding="utf-8")
-    (tmp_path / ".codex").mkdir()
-    (tmp_path / ".codex" / "config.toml").write_text(CONFIG_BEFORE, encoding="utf-8")
     return tmp_path
 
 
@@ -111,16 +98,8 @@ def test_render_opencode_allows_edit_for_editing_agent(sync: ModuleType, tmp_pat
     )
 
 
-def test_render_codex_wraps_body_in_literal_string(sync: ModuleType, tmp_path: Path) -> None:
+def test_render_codex_writes_a_standalone_agent_file(sync: ModuleType, tmp_path: Path) -> None:
     assert sync.render_codex(parse(sync, tmp_path, "demo-reviewer", DEMO)) == CODEX
-
-
-def test_codex_config_replaces_only_the_marked_block(sync: ModuleType, tmp_path: Path) -> None:
-    specs = [
-        parse(sync, tmp_path, "demo-reviewer", DEMO),
-        parse(sync, tmp_path, "demo-helper", HELPER),
-    ]
-    assert sync.render_codex_config(CONFIG_BEFORE, specs) == CONFIG_AFTER
 
 
 def test_write_then_check_is_clean(sync: ModuleType, tmp_path: Path) -> None:
@@ -131,7 +110,6 @@ def test_write_then_check_is_clean(sync: ModuleType, tmp_path: Path) -> None:
     assert (root / ".claude/agents/demo-reviewer.md").read_text(encoding="utf-8") == CLAUDE
     assert (root / ".opencode/agents/demo-reviewer.md").read_text(encoding="utf-8") == OPENCODE
     assert (root / ".codex/agents/demo-reviewer.toml").read_text(encoding="utf-8") == CODEX
-    assert (root / ".codex/config.toml").read_text(encoding="utf-8") == CONFIG_AFTER
     assert (root / ".claude/agents/demo-helper.md").is_file()
     assert (root / ".opencode/agents/demo-helper.md").is_file()
     assert not (root / ".codex/agents/demo-helper.toml").exists()
@@ -188,15 +166,7 @@ def test_invalid_source_writes_nothing(sync: ModuleType, tmp_path: Path, text: s
 
     assert not (root / ".claude").exists()
     assert not (root / ".opencode").exists()
-    assert (root / ".codex/config.toml").read_text(encoding="utf-8") == CONFIG_BEFORE
-
-
-def test_missing_markers_are_invalid(sync: ModuleType, tmp_path: Path) -> None:
-    root = make_root(tmp_path, {"demo-reviewer": DEMO})
-    (root / ".codex/config.toml").write_text("[features]\n", encoding="utf-8")
-
-    assert sync.main(["--root", str(root)]) == 2
-    assert not (root / ".claude").exists()
+    assert not (root / ".codex").exists()
 
 
 def test_empty_source_directory_is_invalid(sync: ModuleType, tmp_path: Path) -> None:
@@ -224,3 +194,10 @@ def test_repository_agents_are_defined_once_and_in_sync(sync: ModuleType) -> Non
     }
     assert codex_names == names - {"build-error-resolver", "tdd-guide"}
     assert sync.main(["--check", "--root", str(REPO_ROOT)]) == 0
+
+
+def test_codex_config_no_longer_registers_agents(sync: ModuleType) -> None:
+    config = (REPO_ROOT / ".codex" / "config.toml").read_text(encoding="utf-8")
+
+    assert "config_file" not in config
+    assert "[agents." not in config
