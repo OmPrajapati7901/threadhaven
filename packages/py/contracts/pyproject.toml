@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Pydantic API, event and model I/O contracts."
 requires-python = ">=3.14"
 dependencies = [
-  "pydantic>=2.14.1",
+  "pydantic>=2.14.0",
 ]
 
 [build-system]

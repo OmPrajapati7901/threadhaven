@@ -7,6 +7,8 @@ root_packages =
     threadhaven_tools
     threadhaven_evals
     threadhaven_contracts
+# Needed so the agent-framework ban below can name third-party packages.
+include_external_packages = True
 
 [importlinter:contract:layers]
 name = Threadhaven layers (docs/plan.md section 10)
@@ -42,3 +44,21 @@ source_modules =
     threadhaven_contracts
 forbidden_modules =
     threadhaven_evals
+
+# AGENTS.md: no agent or LLM frameworks unless an ADR approves one.
+[importlinter:contract:no-agent-frameworks]
+name = No agent or LLM frameworks without an ADR
+type = forbidden
+source_modules =
+    threadhaven_api
+    threadhaven_contracts
+    threadhaven_core
+    threadhaven_db
+    threadhaven_evals
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    langchain
+    langchain_core
+    langgraph
+    litellm
