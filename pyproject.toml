@@ -1,0 +1,61 @@
+[project]
+name = "threadhaven"
+version = "0.1.0"
+description = "uv workspace root for Threadhaven (not a package)"
+requires-python = ">=3.14"
+dependencies = [
+  "threadhaven-api",
+  "threadhaven-contracts",
+  "threadhaven-core",
+  "threadhaven-db",
+  "threadhaven-evals",
+  "threadhaven-providers",
+  "threadhaven-tools",
+]
+
+[dependency-groups]
+dev = [
+  "hypothesis>=6.169.0",
+  "httpx>=0.28.1",
+  "import-linter>=2.15",
+  "pyright>=1.1.414",
+  "pytest>=9.1.1",
+  "pytest-asyncio>=1.4.0",
+  "ruff>=0.17.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/api", "packages/py/*"]
+
+[tool.uv.sources]
+threadhaven-api = { workspace = true }
+threadhaven-contracts = { workspace = true }
+threadhaven-core = { workspace = true }
+threadhaven-db = { workspace = true }
+threadhaven-evals = { workspace = true }
+threadhaven-providers = { workspace = true }
+threadhaven-tools = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+# Agent instructions and docs hold illustrative snippets in Markdown, not project code.
+extend-exclude = ["./.agents", "./.claude", "./.codex", "./.opencode", "./docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["threadhaven_*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--import-mode=importlib", "--strict-markers"]
+testpaths = ["apps/*/tests", "packages/py/*/tests"]

@@ -1,0 +1,18 @@
+{
+  "include": ["apps/api", "packages/py"],
+  "exclude": ["**/node_modules", "**/__pycache__", "**/.venv"],
+  "strict": ["packages/py/contracts", "packages/py/core", "packages/py/db"],
+  "extraPaths": [
+    "apps/api/src",
+    "packages/py/contracts/src",
+    "packages/py/core/src",
+    "packages/py/db/src",
+    "packages/py/evals/src",
+    "packages/py/providers/src",
+    "packages/py/tools/src"
+  ],
+  "pythonVersion": "3.14",
+  "typeCheckingMode": "standard",
+  "venvPath": ".",
+  "venv": ".venv"
+}

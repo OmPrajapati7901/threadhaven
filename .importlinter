@@ -1,0 +1,44 @@
+[importlinter]
+root_packages =
+    threadhaven_api
+    threadhaven_core
+    threadhaven_db
+    threadhaven_providers
+    threadhaven_tools
+    threadhaven_evals
+    threadhaven_contracts
+
+[importlinter:contract:layers]
+name = Threadhaven layers (docs/plan.md section 10)
+type = layers
+layers =
+    threadhaven_api
+    threadhaven_providers | threadhaven_tools
+    threadhaven_core
+    threadhaven_db
+    threadhaven_contracts
+
+# Providers and tools use contracts and core interfaces; they reach db only through core.
+[importlinter:contract:adapters-skip-db]
+name = Providers and tools never import db directly
+type = forbidden
+source_modules =
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    threadhaven_db
+allow_indirect_imports = True
+
+# evals drives the system from outside; nothing in the product imports it.
+[importlinter:contract:evals-on-top]
+name = Nothing imports evals
+type = forbidden
+source_modules =
+    threadhaven_api
+    threadhaven_core
+    threadhaven_db
+    threadhaven_providers
+    threadhaven_tools
+    threadhaven_contracts
+forbidden_modules =
+    threadhaven_evals

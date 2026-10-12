@@ -5,7 +5,7 @@ behaviour; TypeScript clients only render state and send input. Read your task c
 (`docs/cards/<ID>.md`; index in `docs/cards/README.md`). The full plan is `docs/plan.md` and the
 build process is `docs/playbook.md`.
 
-## Commands (created by card P0-01; until then, stop and ask)
+## Commands
 - `just check`   lint + typecheck + tests for changed packages (must be green before you stop)
 - `just gen`     regenerate schemas/openapi.json and the TS client (run after any contract change)
 - `just test <package>`   run one package's tests
