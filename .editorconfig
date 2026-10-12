@@ -1,0 +1,17 @@
+# Editor defaults for files that ruff and Biome do not format (justfile, YAML, Markdown, INI).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[{*.py,justfile,.importlinter}]
+indent_size = 4
+
+# Two trailing spaces are a line break in Markdown.
+[*.md]
+trim_trailing_whitespace = false

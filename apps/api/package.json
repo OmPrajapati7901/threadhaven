@@ -1,0 +1,7 @@
+{
+  "name": "@threadhaven/api",
+  "private": true,
+  "scripts": {
+    "dev": "uv run uvicorn threadhaven_api.main:app --reload --host 127.0.0.1 --port 8000 --reload-dir src --reload-dir ../../packages/py"
+  }
+}

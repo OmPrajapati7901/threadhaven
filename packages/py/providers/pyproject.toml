@@ -1,0 +1,13 @@
+[project]
+name = "threadhaven-providers"
+version = "0.1.0"
+description = "Model provider adapters (OpenAI-compatible and fake)."
+requires-python = ">=3.14"
+dependencies = [
+  "threadhaven-contracts",
+  "threadhaven-core",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.12.0"]
+build-backend = "uv_build"

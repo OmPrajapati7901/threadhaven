@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+  - packages/ts/*
+
+# Refuse releases younger than one day (pnpm 11's default, pinned so upgrades cannot change it).
+minimumReleaseAge: 1440

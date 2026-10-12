@@ -1,0 +1,18 @@
+[project]
+name = "threadhaven-api"
+version = "0.1.0"
+description = "FastAPI app: routers, SSE, auth and wiring."
+requires-python = ">=3.14"
+dependencies = [
+  "fastapi>=0.143.0",
+  "threadhaven-contracts",
+  "threadhaven-core",
+  "threadhaven-db",
+  "threadhaven-providers",
+  "threadhaven-tools",
+  "uvicorn[standard]>=0.54.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.12.0"]
+build-backend = "uv_build"
