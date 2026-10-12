@@ -6,10 +6,14 @@ behaviour; TypeScript clients only render state and send input. Read your task c
 build process is `docs/playbook.md`.
 
 ## Commands
-- `just check`   lint + typecheck + tests for changed packages (must be green before you stop)
-- `just gen`     regenerate schemas/openapi.json and the TS client (run after any contract change)
-- `just test <package>`   run one package's tests
-- `just dev`     run the app locally
+- `just check`   whole repo: lint, format check, typecheck, import layers, size limits, tests and
+  the card log row (must be green before you stop)
+- `just gen`     regenerate schemas/openapi.json and the TS client (run after any contract change;
+  a placeholder until P0-04)
+- `just test <package>`   run one package's tests: contracts, core, db, providers, tools, evals,
+  api or web
+- `just fmt`     format Python and TypeScript sources in place
+- `just dev`     run the app locally (API on :8000, web on :5173 proxying /api)
 
 ## Layers (enforced by import-linter; a violation fails CI)
 contracts <- db <- core <- apps/api ; providers, tools, sandbox, retrieval depend only on
@@ -22,7 +26,7 @@ contracts and on interfaces in core. Packages never import apps. TS apps import 
 - Never edit, skip, weaken or delete a test under `tests/locked/`. If one seems wrong, stop.
 - Never edit existing lint/format configs to make checks pass (a hook blocks it in Claude Code and OpenCode).
 - No new dependencies unless the card names them. No agent or LLM frameworks (LangChain, LangGraph, LiteLLM) unless an ADR approves one.
-- Python 3.13+, full type hints, `X | None`, pyright strict in contracts/core/db, ruff for lint + format. Pydantic v2 for every boundary model.
+- Python 3.14 (ADR-0003; UUIDv7 via stdlib `uuid.uuid7()`), full type hints, `X | None`, pyright strict in contracts/core/db, ruff for lint + format. Pydantic v2 for every boundary model.
 - Files <= 300 lines, functions <= 50 lines. Logging via structlog; never print; never log secrets.
 - Async for I/O. No module-level mutable state except settings.
 - Run state changes only through `check_transition()`; tool calls only through `policy.decide()`.

@@ -10,6 +10,15 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{
+          "type": "command",
+          "command": "node -e \"let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const p=JSON.parse(d).tool_input?.file_path||'';if(/\\.py$/.test(p)){try{require('child_process').execFileSync('uv',['run','ruff','format',p],{stdio:'ignore'})}catch(e){}}})\""
+        }]
+      }
     ]
   }
 }
