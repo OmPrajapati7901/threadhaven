@@ -17,7 +17,8 @@ contracts and on interfaces in core. Packages never import apps. TS apps import 
 @threadhaven/api-client and @threadhaven/ui. No LLM or MCP SDK in any TypeScript package.
 
 ## Rules
-- Change only the files your card lists under "Create/modify". Nothing else.
+- Change only the files your card lists under "Create/modify". Nothing else, except your row in
+  `docs/cards/LOG.md` and a `docs/cards/<ID>.QUESTIONS.md`.
 - Never edit, skip, weaken or delete a test under `tests/locked/`. If one seems wrong, stop.
 - Never edit existing lint/format configs to make checks pass (a hook blocks it in Claude Code and OpenCode).
 - No new dependencies unless the card names them. No agent or LLM frameworks (LangChain, LangGraph, LiteLLM) unless an ADR approves one.
@@ -44,6 +45,14 @@ Load the one that matches the task: `contract-first`, `fastapi-patterns`, `pytho
 Same reviewers in every tool: `.claude/agents/` (Claude Code), `.opencode/agents/` (OpenCode
 subagents, read-only except tdd-guide and build-error-resolver), `.codex/agents/` (Codex roles,
 read-only sandbox). Start OpenCode with `scripts/opencode.sh` so skills load once.
+
+## Card log (`docs/cards/LOG.md`, one row per attempt)
+- Start: before your first change, add a row with the date, card, role, tool / model, attempt
+  number, hours `0`, `just check` = `in progress`, review result `pending`.
+- Stop: before you stop (done, failed or stuck), update that row: hours spent, the `just check`
+  result (green, or red with the failing step) and short notes. No `|` inside a cell.
+- The Architect fills in the review result. On a `card/<ID>-<slug>` branch, `just check` and CI
+  fail until the row exists.
 
 ## When stuck
 If anything is ambiguous or a locked test looks wrong, write `docs/cards/<ID>.QUESTIONS.md`

@@ -1,5 +1,5 @@
 {
-  "include": ["apps/api", "packages/py"],
+  "include": ["apps/api", "packages/py", "scripts"],
   "exclude": ["**/node_modules", "**/__pycache__", "**/.venv"],
   "strict": ["packages/py/contracts", "packages/py/core", "packages/py/db"],
   "extraPaths": [

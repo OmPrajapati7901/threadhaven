@@ -10,15 +10,17 @@ default:
 dev:
     pnpm turbo run dev
 
-# Lint, format check, typecheck, import layers and tests for both languages.
+# Lint, format check, typecheck, import layers, size limits, tests, and the card log row.
 check:
     uv run ruff check .
     uv run ruff format --check .
     uv run pyright
     uv run lint-imports
+    uv run python scripts/check_sizes.py
     uv run pytest
     pnpm biome ci .
     pnpm turbo run typecheck test
+    scripts/check_card_log.sh
 
 # Run one package's tests: contracts, core, db, providers, tools, evals, api or web.
 test pkg:

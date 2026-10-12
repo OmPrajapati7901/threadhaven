@@ -1,0 +1,15 @@
+line-length = 100
+target-version = "py314"
+# Agent instructions and docs hold illustrative snippets in Markdown, not project code.
+extend-exclude = ["./.agents", "./.claude", "./.codex", "./.opencode", "./docs"]
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S", "ANN", "T20", "RUF", "PT", "SIM", "C4", "PTH"]
+
+[lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+# Developer scripts report results on the terminal.
+"scripts/**" = ["T20"]
+
+[lint.isort]
+known-first-party = ["threadhaven_*"]
