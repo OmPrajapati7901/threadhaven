@@ -1,5 +1,6 @@
-> Exported from the Claude Doc "Threadhaven — AI Agent Application Plan" (https://claude.ai/code/artifact/48389c57-29c8-4279-9b9d-3e82260ef3b0), revision 93, on 2026-10-11.
+> Exported from the Claude Doc "Threadhaven — AI Agent Application Plan" (https://claude.ai/code/artifact/48389c57-29c8-4279-9b9d-3e82260ef3b0), revision 161, on 2026-10-11.
 > The doc is where you read and comment; this file is what coding agents read.
+> "Implementation playbook tab" in the text means `docs/playbook.md`; task cards are in `docs/cards/`.
 > After changing the doc, re-export (ask Claude Code) so the two stay in sync.
 
 # Threadhaven — AI Agent Application Plan
@@ -14,13 +15,13 @@ Build Threadhaven as a focused, self-hosted personal agent workspace whose Pytho
 - **Three initial workflows, in build order:** W2 grounded work over your own documents (private, offline-capable with a local model); then W1 cited research briefs, saved into your knowledge base; then W3 supervised file and data tasks in a sandbox. Coding in your repositories stays with Claude Code, Codex and OpenCode, which you already pay for.
 - **Approach:** build on maintained libraries rather than fork or wrap. Odysseus (AGPL-3.0) and Open WebUI (custom licence with a branding clause) supply ideas only. Hermes Agent (MIT, Python) is the closest runtime reference. Pi and OpenMausBot are TypeScript design references.
 - **Model access:** the backend talks to one OpenAI-compatible endpoint, OmniRoute on `localhost:20128`, pinned to specific models per role; local models run in LM Studio or Ollama. Your Claude subscription is used only inside the unmodified Claude Code app, because Anthropic's terms bar routing plan credentials through other tools.
-- **MVP stack:** FastAPI + Pydantic v2, SQLAlchemy 2 + Alembic on SQLite (WAL, FTS5, `sqlite-vec`), official `openai` `SDK (Anthropic adapter once you add a key)`, official MCP SDK, a lightweight Mac container runtime for the sandbox, React + Vite web client with a generated typed client. No Redis, Celery, Postgres or Compose stack on the laptop.
+- **MVP stack:** FastAPI + Pydantic v2, SQLAlchemy 2 + Alembic on SQLite (WAL, FTS5, `sqlite-vec`), the official `openai` SDK (an Anthropic adapter once you add a key), official MCP SDK, a lightweight Mac container runtime for the sandbox, React + Vite web client with a generated typed client. No Redis, Celery, Postgres or Compose stack on the laptop.
 - **Local-first means:** data, credentials, the run journal and the index live on your Mac; W2 runs fully offline; runs pause when the lid closes and resume on wake.
 - **Built by mixed-strength agents:** the Implementation playbook tab turns the plan into small task cards with tests written first, so Codex and free models in OpenCode can implement them and Claude Code reviews.
-- **Main trade-off:** about 450–700 human-equivalent hours to the MVP in exchange for owning approvals, journaling, citations and reviewable learning. The first daily-useful milestone (W2 on your documents) arrives at about 200–250 hours.
+- **Main trade-off:** about 480–730 human-equivalent hours to the MVP in exchange for owning approvals, journaling, citations and reviewable learning. The first daily-useful milestone (W2 on your documents) arrives at about 230–280 hours.
 - **Biggest risks:** scope creep, provider terms and free-tier churn behind OmniRoute, laptop RAM for local models plus sandbox, and weak tool-calling in small models.
 
-Task cards, agent roles and repository rules for building it with Claude Code, Codex and OpenCode: Implementation playbook
+Task cards, agent roles and repository rules for building it with Claude Code, Codex and OpenCode: [docs/playbook.md](playbook.md) and [docs/cards/](cards/README.md)
 
 ## Your answers and what they changed
 
@@ -190,7 +191,7 @@ You asked for a recommendation rather than naming a daily driver, so candidates 
 | Component | Decision | Choice | Notes |
 | --- | --- | --- | --- |
 | Agent loop, planner, orchestration | Build | Plain async Python, \~2k LOC | The product's core; no agent framework |
-| Model adapters | Build thin, reuse SDKs | `openai` SDK (covers OmniRoute, OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM) + `anthropic` SDK | Two adapters behind one protocol; LiteLLM deferred (see risks) |
+| Model adapters | Build thin, reuse SDKs | `openai` SDK (covers OmniRoute, OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM); `anthropic` SDK only once you add a key | One adapter now, one protocol; LiteLLM not used (see the framework table below) |
 | Durable run journal | Build | SQLAlchemy tables: runs, steps, tool executions, effect claims | DBOS Transact evaluated in a spike as the alternative |
 | API, contracts, streaming | Reuse | FastAPI, Pydantic v2, `sse-starlette` | Pydantic is the source of truth |
 | Relational store | Reuse | SQLAlchemy 2.1 + Alembic, SQLite (WAL) in MVP | Postgres supported from beta |
@@ -257,7 +258,7 @@ The five are ranked by how much they change whether you can trust the agent with
 
 - **User problem:** "Ask before risky actions" either nags or fails open. You cannot tell what exactly you approved or whether the action changed after you approved it.
 - **Evidence:** Odysseus documents that request authority "does not bind the exact action: a request to read email admits `send_email` and `delete_email`" ([THREAT\_MODEL](https://github.com/odysseus-dev/odysseus/blob/a8c147b238/THREAT_MODEL.md)). Hermes' default `smart` mode lets an auxiliary LLM auto-approve, and `/yolo` disables checks ([security](https://github.com/NousResearch/hermes-agent/blob/899f93b9b8/website/docs/user-guide/security.md)). Pi has no permission system. OpenMausBot defers to each engine's own mode.
-- **Proposed behaviour:** every tool declares an effect class (read, write-local, write-external, spend, irreversible). A policy engine, not the model, decides *allow / ask / deny* from tool, arguments, workspace grants and taint. An approval binds to a SHA-256 hash of the canonical action (tool, version, normalized arguments, target resources, sandbox profile). Any change invalidates it. Cards show the effect in plain words and the exact diff or command.
+- **Proposed behaviour:** every tool declares one of the effect classes in section 9 (read\_local, read\_external, write\_sandbox, network\_egress, write\_external, irreversible, learning). A policy engine, not the model, decides *allow / ask / deny* from tool, arguments, workspace grants and taint. An approval binds to a SHA-256 hash of the canonical action (tool, version, normalized arguments, target resources, sandbox profile). Any change invalidates it. Cards show the effect in plain words and the exact diff or command.
 - **Comparisons:** Odysseus (closest), Hermes, OpenMausBot.
 - **Expected improvement:** fewer prompts for safe work, no silent execution of changed actions.
 - **Difficulty, dependencies:** medium; needs the run journal (D2) and tool registry.
@@ -316,7 +317,7 @@ The MVP is the smallest product that runs W1, W2 and W3 end to end with approval
 
 ### Persona and key user stories
 
-**Persona:** a developer who reads and writes a lot, keeps documents locally, runs an always-on Mac or Linux box, and uses both a cloud API and a local model. Values control and auditability over breadth; tolerates setup but not surprises.
+**Persona:** a developer who reads and writes a lot, keeps documents locally, works on a MacBook Air that sleeps when closed, and uses a Codex plan through OmniRoute plus small local models. Values control and auditability over breadth; tolerates setup but not surprises.
 
 1. As the user, I ask a research question and get a report whose every claim links to the passage that supports it.
 2. As the user, I query my own documents offline and see exactly which chunks were used.
@@ -329,7 +330,7 @@ The MVP is the smallest product that runs W1, W2 and W3 end to end with approval
 
 | Capability | MVP | Next release (beta) | Later |
 | --- | --- | --- | --- |
-| Model connection, selection | OpenAI-compatible + Anthropic; connection test; per-agent model; pricing table | Fallback model on provider failure; per-step model routing | Model comparison runs |
+| Model connection, selection | OpenAI-compatible (OmniRoute, Ollama or LM Studio); connection test; per-agent model; pricing table | Fallback model on provider failure; per-step model routing | Model comparison runs |
 | Chat and custom agents | Chat; agents = prompt + model + tool grants + budget + collections | Agent templates, import/export | Shared agents |
 | Tools and MCP | Built-in tools only (search, fetch, retrieve, sandbox files/commands, artifacts, memory proposals) | MCP client (stdio + Streamable HTTP), per-tool effect classification, Tool Search | MCP OAuth catalogue |
 | Retrieval with citations | Ingest PDF/MD/TXT/DOCX/HTML; hybrid search; claim-level citations + verifier | Re-ranking; scheduled re-index of folders | Postgres/pgvector at scale |
@@ -348,7 +349,7 @@ The MVP is the smallest product that runs W1, W2 and W3 end to end with approval
 | --- | --- | --- | --- | --- | --- | --- |
 | F16 | Monorepo, codegen, CI | As the developer, I change a Pydantic model and the TS client updates or CI fails | `just gen` regenerates client; CI fails on a stale client; `just dev` starts everything | — | 25–40 | P0 |
 | F1 | Setup and single-user auth | I open the app, set a password, and land on a working chat | First-run wizard; argon2 hash; HttpOnly session; API token for CLI; lockout after 10 failures | F16 | 12–20 | P0 |
-| F2 | Model connections | I add Ollama and an Anthropic key and test both | Test call returns model list and a 1-token completion; key never returned to client; pricing editable | F1 | 20–35 | P0 |
+| F2 | Model connections | I add OmniRoute and Ollama and test both | Test call returns model list and a 1-token completion; key never returned to client; pricing editable | F1 | 20–35 | P0 |
 | F4 | Chat and live run timeline | I watch text, steps and tool calls stream | SSE events render in order; reconnect replays from last event id with no gaps or duplicates | F2, F5 | 50–80 | P0 |
 | F5 | Run journal, cancel, resume, recovery | I restart the server mid-run and it continues | Kill-9 suite ≥ 95% resume; cancel stops within 2 s of the current step; uncertain effects go to `needs_attention` | F16 | 50–80 | P0 |
 | F6 | Policy engine and approvals | I approve the exact action, once or for this run | Approval bound to action hash; changed args invalidate it; 0 bypasses in suite; decisions audited | F5 | 40–60 | P0 |
@@ -357,10 +358,10 @@ The MVP is the smallest product that runs W1, W2 and W3 end to end with approval
 | F9 | Document ingestion, hybrid retrieval | I drop 40 PDFs into a collection and query them offline | Ingest shows progress and per-file errors; hybrid top-10 recall ≥ 85% on gold set | F16 | 45–70 | P0 |
 | F10 | Citations and verifier | Each claim shows its supporting passage | Hover shows quoted span; unsupported claims flagged; precision ≥ 90% on gold set | F8, F9 | 25–40 | P0 |
 | F11 | Artifacts | I download the report, chart or file the run produced | Artifacts versioned, hashed, linked to run and step; preview for MD, CSV, PNG | F5 | 12–20 | P1 |
-| F3 | Agent configuration | I create a "Researcher" with Claude and web tools, and an "Offline" agent with a local model | Agent CRUD; tool grants; budget defaults; collections; versioned on save | F2 | 12–20 | P1 |
+| F3 | Agent configuration | I create a "Researcher" with a Codex-plan model and web tools, and an "Offline" agent with a local model | Agent CRUD; tool grants; budget defaults; collections; versioned on save | F2 | 12–20 | P1 |
 | F12 | Memory with review | I approve, edit or reject what it wants to remember | Proposals show source run and taint; only approved entries load; export JSON; delete removes from index | F5 | 25–40 | P1 |
 | F13 | Skills (user-authored) | I write a "weekly research" procedure once and reuse it | `SKILL.md` editor; versions; activate/rollback; loaded on demand by description | F3 | 15–25 | P2 |
-| F14 | Budgets, usage, cost | I set $0.50 per run and it stops at $0.50 | Hard caps on USD, tokens, time, tool calls; live meter; per-run cost record | F2, F5 | 20–30 | P0 |
+| F14 | Budgets, usage, cost | I set a token and time budget per run and it stops there | Hard caps on USD, tokens, time, tool calls; live meter; per-run cost record | F2, F5 | 20–30 | P0 |
 | F15 | Eval harness and gold sets | I see whether a change made things better or worse | `just eval` runs W1/W2/W3 suites; report diff vs baseline; recorded-fixture mode for CI | F4–F10 | 30–45 | P1 |
 
 Total: 446–710 hours.
@@ -369,16 +370,16 @@ Total: 446–710 hours.
 
 ### One complete MVP demonstration (W3 with a W1 step)
 
-1. **Input.** You upload `expenses-2026.csv` (1,200 rows, mixed USD/EUR) to a new run with the "Analyst" agent (Claude Sonnet-class model, budget $0.40, 10 minutes). Prompt: "Normalize to EUR using the ECB reference rate for each month, chart monthly totals, and write a one-page summary."
+1. **Input.** You upload `expenses-2026.csv` (1,200 rows, mixed USD/EUR) to a new run with the "Analyst" agent (a Codex-plan model through OmniRoute, budget 60k tokens, 10 minutes). Prompt: "Normalize to EUR using the ECB reference rate for each month, chart monthly totals, and write a one-page summary."
 2. **Plan.** The agent emits a 4-step plan event: inspect file, fetch rates, transform and chart, summarize. The UI shows it as a checklist.
 3. **Read.** `workspace.read_file` runs without a card: policy allows reads inside the run workspace.
 4. **Fetch rates.** `web.fetch` to `ecb.europa.eu` asks once: an approval card shows *Read external page · ecb.europa.eu · GET · content will be treated as untrusted*. You choose "Allow this domain for this run". The fetched page is wrapped as untrusted data.
-5. **Write and run code.** The agent writes `normalize.py` (write-local, allowed) and proposes `sandbox.run: python normalize.py`. Policy asks because it is the first execution in this run; the card shows the exact command, no network, 60 s cap. You approve once.
+5. **Write and run code.** The agent writes `normalize.py` (write\_sandbox, allowed) and proposes `sandbox.run: python normalize.py`. Policy asks because it is the first execution in this run; the card shows the exact command, no network, 60 s cap. You approve once.
 6. **Intervention.** You notice it uses the mean rate and send a redirect: "Use the month-end rate." The run pauses at the step boundary, appends your message, re-plans step 3, and the changed command produces a new action hash, so a new card appears; the earlier approval no longer applies.
 7. **Failure.** The script fails on a malformed date in row 913. The error is shown with the traceback; the agent patches the parser and retries. Command retries are safe because the sandbox has no external effects.
 8. **Result.** Artifacts: `monthly_eur.csv`, `monthly_totals.png`, `summary.md`. Claims in the summary about rates cite the ECB page span; claims about totals cite the CSV artifact rows.
 9. **Memory proposal.** The agent proposes "Prefers month-end ECB rates for currency normalization" with provenance; it waits in the review queue.
-10. **Verification.** A verifier step recomputes totals with an independent script and compares within 0.01 EUR; the citation verifier passes 100% of claims; the run record shows cost (for example $0.21), 2 approvals, 0 denied or unapproved effects. **Success = all three checks pass and you accept the artifacts without manual fixes.**
+10. **Verification.** A verifier step recomputes totals with an independent script and compares within 0.01 EUR; the citation verifier passes 100% of claims; the run record shows tokens used (for example 41k) and $0 cost, 2 approvals, 0 denied or unapproved effects. **Success = all three checks pass and you accept the artifacts without manual fixes.**
 
 ## 5. User experience
 
@@ -443,7 +444,7 @@ Each card states, in this order: the effect in plain words ("Run a command in th
 
 ## 6. System architecture
 
-The MVP is one FastAPI process with an in-process run supervisor, one SQLite file, a file store and a Docker sandbox. Every boundary that will later split (worker, queue, Postgres, desktop sidecar) is an interface now, not a service.
+The MVP is one FastAPI process with an in-process run supervisor, one SQLite file, a file store and a container sandbox (Apple container, or Colima). Every boundary that will later split (worker, queue, Postgres, desktop sidecar) is an interface now, not a service.
 
 ### MVP architecture
 
@@ -463,7 +464,7 @@ flowchart LR
     REG["Tool registry<br/>built-in tools, skills"]
     MEM["Memory service"]
     RET["Retrieval + ingestion"]
-    PROV["Model adapters<br/>OpenAI-compat, Anthropic"]
+    PROV["Model adapter<br/>OpenAI-compatible<br/>(Anthropic later)"]
     LEDG["Usage + cost ledger"]
   end
   subgraph Data["Local data"]
@@ -518,14 +519,14 @@ A messaging adapter or CLI is a client: it renders events and posts approvals th
 | --- | --- | --- | --- |
 | TypeScript clients | React 19 + Vite, TanStack Router + Query, shadcn/ui (Radix + Tailwind), `@hey-api/openapi-ts` client | Largest ecosystem; same code moves into Tauri and React Native later | SvelteKit (Open WebUI's choice) |
 | API and streaming | FastAPI, Pydantic v2, `sse-starlette`; WebSocket only for future VNC takeover and terminal | SSE fits one-way streams and survives proxies; `Last-Event-ID` gives replay | Starlette `StreamingResponse` by hand |
-| Model adapters | Own `ModelAdapter` protocol; `one implementation on the official openai SDK now (an Anthropic one once you add a key)`; normalized `ModelEvent` stream | Two adapters cover every target provider; OmniRoute and local servers sit behind the OpenAI-compatible one | `pydantic-ai` direct model API; LiteLLM SDK |
+| Model adapters | Own `ModelAdapter` protocol; one implementation on the official `openai` SDK now (an Anthropic one once you add a key); normalized `ModelEvent` stream | One OpenAI-compatible adapter covers OmniRoute and local servers | `pydantic-ai` direct model API; LiteLLM SDK |
 | Agent runtime, orchestration | Own async loop: plan → step → tool → observe → verify; state persisted per step | The product's core; must emit our events and obey our policy | DBOS Transact workflows wrapping the same loop |
 | Run supervisor | In-process asyncio task per run with a DB lease (owner id, heartbeat every 5 s, expiry 30 s) | Restart recovery without Redis; one process is enough for one user | ARQ + Redis once runs need separate workers |
 | Tool registry, skills | Typed tool specs (Pydantic args, effect class, idempotency, timeout); skills as versioned `SKILL.md` loaded on demand | Policy needs machine-readable effects | Hermes-style toolsets |
-| MCP (next) | Official `mcp` SDK v2 client; servers launched inside the sandbox or reached over HTTP; each tool gets an effect class (default `write-external`, ask) | MCP tool annotations are hints, not guarantees | Pi's minimal client design as reference |
+| MCP (next) | Official `mcp` SDK v2 client; servers launched inside the sandbox or reached over HTTP; each tool gets an effect class (default `write_external`, ask) | MCP tool annotations are hints, not guarantees | Pi's minimal client design as reference |
 | Memory and learning | Relational entries with provenance, status and embeddings; proposals only | Inspectable and reversible | Hermes' file-based `MEMORY.md` |
 | Retrieval, ingestion | `pypdfium2` + `markitdown` → structure-aware chunks (\~500 tokens, 15% overlap) → FTS5 + `sqlite-vec`, merged by reciprocal rank fusion; `fastembed` local embeddings | Hybrid beats either alone on mixed queries (to verify on gold set); runs offline | LanceDB embedded |
-| Sandbox, computer use | Docker/Podman: one container per run from a pinned image; non-root, read-only root fs, workspace bind mount, `--network none` by default, egress proxy when granted, cgroup limits, seccomp default; computer use later in a VM | Strongest practical boundary on a home server; matches Pi's and Hermes' guidance | gVisor `runsc` runtime; micro-VMs |
+| Sandbox, computer use | OCI container per run (Apple container first, Colima fallback) from a pinned image; non-root, read-only root fs, workspace bind mount, `--network none` by default, egress proxy when granted, cgroup limits, seccomp default; computer use later in a VM | Strong boundary that runs natively on your Mac; matches Pi's and Hermes' guidance | gVisor `runsc` runtime; micro-VMs |
 | Permissions, approvals | Deterministic policy over effect class, args, grants and taint; action-hash approvals | Enforceable without trusting the model | OPA/Cedar policy language (overkill now) |
 | Auth, isolation | Single owner; argon2 password; DB sessions; scoped API tokens; every row has `workspace_id` from day one | Multi-user later without migration of ownership | OIDC via Authlib |
 | Data, files, artifacts | SQLite WAL via SQLAlchemy 2 async (`aiosqlite`); content-addressed file store on disk | One-file backup; same engine on desktop | Postgres from the start |
@@ -676,7 +677,7 @@ Hermes Agent (MIT) has the most developed memory and skills design among the ref
 | Skills Guard: static scan of external skills; trust levels builtin, trusted, community; community findings block install | Same for imported skills | Imports are untrusted text and code |
 | — | Eval gate before activation; tainted-run warning; one-click rollback | Threadhaven's additions |
 
-If any Hermes code is copied (linter or scanner patterns, for example), keep its MIT copyright notice in the file header and in `THIRD_PARTY_NOTICES`.
+If any Hermes code is copied (linter or scanner patterns, for example), keep its MIT copyright notice in the file header.
 
 ### Where to see logs, traces and metrics
 
@@ -705,7 +706,7 @@ Every row belongs to a workspace, uses a time-sortable UUIDv7 primary key, and c
 - `workspace_id` on every owned table, indexed, enforced in a repository layer that every query passes through. One workspace in the MVP.
 - `created_at`, `updated_at` as timezone-aware UTC; soft delete only where history matters (`archived_at`).
 - Versioned entities split into a stable head row and immutable `*_versions` rows; runs reference version ids.
-- Persistence models (SQLAlchemy, `apps/api/.../db/models.py`) never cross the API boundary; public contracts are separate Pydantic models in `contracts/`, mapped explicitly.
+- Persistence models (SQLAlchemy, `packages/py/db`) never cross the API boundary; public contracts are separate Pydantic models in `contracts/`, mapped explicitly.
 
 ### Core entities (outline)
 
@@ -713,11 +714,12 @@ Every row belongs to a workspace, uses a time-sortable UUIDv7 primary key, and c
 # --- identity -------------------------------------------------------------
 class User(Base):            id, email|None, display_name, password_hash, created_at
 class Workspace(Base):       id, owner_user_id -> User, name, settings: JSON, created_at
-class Session(Base):         id, user_id, token_hash UNIQUE, expires_at, last_seen_at
+class AuthSession(Base):         id, user_id, token_hash UNIQUE, expires_at, last_seen_at
 class ApiToken(Base):        id, user_id, workspace_id, name, token_hash UNIQUE, scopes: JSON, expires_at|None
 
 # --- models, credentials --------------------------------------------------
 class ModelConnection(Base): id, workspace_id, kind: Literal["openai_compat","anthropic"], base_url,
+                             data_boundary: Literal["local","plan","free-tier","paid-api"],
                              credential_ref_id|None -> CredentialRef, enabled, last_test_at, last_test_ok
 class ModelPrice(Base):      id, connection_id, model_name, input_per_mtok, output_per_mtok,
                              cached_input_per_mtok|None, currency="USD", effective_from   # user-editable
@@ -765,7 +767,7 @@ class PermissionGrant(Base): id, workspace_id, subject: Literal["agent_version",
                              created_from_approval_id|None, expires_at|None, revoked_at|None
 
 # --- knowledge ------------------------------------------------------------
-class Collection(Base):      id, workspace_id, name, embedding_model, embedding_dim
+class Collection(Base):      id, workspace_id, name, embedding_model, embedding_dim, local_only: bool
 class Document(Base):        id, collection_id, title, source_uri, mime, content_hash, file_ref,
                              status: Literal["queued","parsing","indexing","ready","failed"], error|None,
                              taint="untrusted"; UNIQUE(collection_id, content_hash)
@@ -788,7 +790,7 @@ class ScheduledJob(Base):    id, workspace_id, agent_id, prompt, cron, timezone,
                              budget: JSON, next_run_at, last_run_id|None, enabled          # beta
 class AuditEvent(Base):      id, workspace_id, actor: Literal["user","agent","system"], action, target_type,
                              target_id, details: JSON, prev_hash, hash, at                 # hash-chained
-class UsageRecord(Base):     id, workspace_id, run_id, step_id, connection_id, model_name, input_tokens,
+class UsageRecord(Base):     id, workspace_id, run_id, step_id, connection_id, model_name, served_model|None, input_tokens,
                              output_tokens, cached_tokens, cost_usd: Decimal, latency_ms, at
 ```
 
@@ -928,7 +930,7 @@ class ApprovalRequested(EventBase):type: Literal["approval.requested"]; approval
 class ApprovalResolved(EventBase): type: Literal["approval.resolved"];  approval_id: UUID; decision: Literal["approved","denied","expired","invalidated"]; scope: Literal["once","run"] | None
 class Progress(EventBase):         type: Literal["progress"];           label: str; done: int; total: int | None
 class CheckpointCommitted(EventBase): type: Literal["checkpoint.committed"]; step_idx: int
-class UsageUpdated(EventBase):     type: Literal["usage.updated"];      tokens_in: int; tokens_out: int; cost_usd: Decimal; budget_remaining_usd: Decimal
+class UsageUpdated(EventBase):     type: Literal["usage.updated"];      tokens_in: int; tokens_out: int; cost_usd: Decimal; budget_remaining_usd: Decimal; tokens_remaining: int | None
 class MemoryProposed(EventBase):   type: Literal["memory.proposed"];    memory_id: UUID; text: str; source_taint: Taint
 class ErrorEvent(EventBase):       type: Literal["error"];              category: ErrorCategory; message: str; retryable: bool; detail_ref: str | None
 class RunCompleted(EventBase):     type: Literal["run.completed"];      outcome: Literal["completed","completed_with_warnings","failed"]; verification: VerificationSummary
@@ -1007,7 +1009,7 @@ The policy engine is a pure function `decide(action, agent_grants, run_grants, t
 
 ### Execution isolation, filesystem and network
 
-- **Sandbox:** one container per run from an image pinned by digest; uid 1000; `--cap-drop ALL`, `no-new-privileges`, default seccomp, read-only root filesystem with `tmpfs /tmp`; only the run workspace bind-mounted read-write; `pids` 256, 2 CPUs, 2 GB RAM, 1 GB workspace quota (defaults); never the Docker socket. Rootless Podman or rootless Docker is preferred on Linux; on macOS the container runs inside Docker Desktop's or OrbStack's VM, which adds a second boundary.
+- **Sandbox:** one container per run from an image pinned by digest; uid 1000; `--cap-drop ALL`, `no-new-privileges`, default seccomp, read-only root filesystem with `tmpfs /tmp`; only the run workspace bind-mounted read-write; `pids` 256, 2 CPUs, 2 GB RAM, 1 GB workspace quota (defaults); never the Docker socket. Rootless Podman or rootless Docker is preferred on Linux; on your Mac, Apple container (or Colima) runs each container in a lightweight VM, which adds a second boundary.
 - **Network:** `--network none` by default. A grant attaches the container to an internal network whose only route is an egress proxy enforcing a per-run domain allowlist and logging every request.
 - **Backend-side fetch:** resolves DNS first and blocks loopback, private, link-local and cloud-metadata ranges; re-checks on every redirect; caps size (10 MB) and time (20 s).
 - **Paths:** the agent only sees workspace-relative paths; the backend resolves with `realpath` and rejects anything outside the root, including symlink escapes.
@@ -1037,7 +1039,7 @@ The policy engine is a pure function `decide(action, agent_grants, run_grants, t
 ### Local storage and cloud boundaries
 
 - All data, the index, credentials and the run journal stay on your machine. Text leaves it only when a run uses a cloud model or the search API.
-- Each collection and memory scope can be marked **local-only**. A run using a cloud model cannot retrieve from local-only collections; the context assembler enforces this and the run panel shows "sent to: Anthropic API" or "stayed local".
+- Each collection and memory scope can be marked **local-only**. A run using a cloud model cannot retrieve from local-only collections; the context assembler enforces this and the run panel shows "sent to: OmniRoute (plan)" or "stayed local".
 - Offline: W2 and the whole UI work with a local model and local embeddings; W1 degrades to saved sources only.
 
 **Connection data boundaries.** Every model connection carries a label: `local`, `paid-api`, `plan` or `free-tier` (section 6). Documents, memory and private collections go only to `local`, or to `paid-api` and `plan` when the collection is not marked local-only. `free-tier` routes receive public web content only. The run panel names the connection and its label for every call.
@@ -1074,31 +1076,30 @@ One monorepo, one `uv` workspace and one `pnpm` workspace, Turborepo as the sing
 ```text
 threadhaven/
 ├─ apps/
-│  ├─ api/                    [MVP]   FastAPI app: routers, SSE, auth, settings, wiring (Python)
+│  ├─ api/                    [MVP]   FastAPI app: routers, SSE, auth, wiring (Python)
 │  ├─ web/                    [MVP]   React + Vite PWA (TypeScript)
 │  ├─ cli/                    [Next]  thin CLI on the generated client (TypeScript)
 │  ├─ telegram/               [Next]  messaging adapter: render events, relay approvals (TypeScript)
 │  └─ desktop/                [Later] Tauri 2 shell that launches the Python sidecar
 ├─ packages/
 │  ├─ py/
-│  │  ├─ contracts/           [MVP]   Pydantic API + event models (no other deps)
-│  │  ├─ core/                [MVP]   runtime: loop, context, policy, approvals, memory, skills
-│  │  ├─ db/                  [MVP]   SQLAlchemy models, repositories, Alembic migrations
-│  │  ├─ providers/           [MVP]   ModelAdapter protocol, openai-compat, anthropic, fake
+│  │  ├─ contracts/           [MVP]   Pydantic API, event and model I/O contracts (no other deps)
+│  │  ├─ core/                [MVP]   settings, interfaces, runs, loop, tools registry, budget, policy, memory, skills
+│  │  ├─ db/                  [MVP]   SQLAlchemy models, scoping, repositories, Alembic migrations
+│  │  ├─ providers/           [MVP]   openai-compatible adapter, fake adapter, contract tests (anthropic later)
 │  │  ├─ tools/               [MVP]   built-in tools; MCP bridge [Next]
-│  │  ├─ sandbox/             [MVP]   container driver, egress proxy config
-│  │  ├─ retrieval/           [MVP]   parsing, chunking, SearchIndex (sqlite) [pg: Beta]
-│  │  └─ evals/               [MVP]   harness, suites, gold sets, recorded fixtures
+│  │  ├─ retrieval/           [M1]    parsing, chunking, SearchIndex (sqlite) [pg: Beta]
+│  │  ├─ sandbox/             [M3]    container driver, egress proxy config
+│  │  └─ evals/               [MVP]   harness, suites, gold sets, recorded fixtures, recovery harness
 │  └─ ts/
 │     ├─ api-client/          [MVP]   generated client + event types (generated code committed)
-│     ├─ ui/                  [Beta]  shared components, extracted when desktop/CLI need them
-│     └─ config/              [MVP]   tsconfig, biome presets
-├─ sandbox-images/runner/      [MVP]   pinned sandbox Dockerfile
+│     └─ ui/                  [MVP]   shadcn/ui components shared by web (later desktop and CLI)
+├─ sandbox-images/runner/      [M3]    pinned sandbox image definition
 ├─ schemas/openapi.json        [MVP]   generated, committed
-├─ infra/compose.yaml          [MVP]
-├─ docs/adr/                   [MVP]   decision records
+├─ infra/compose.yaml          [Later] only for a future always-on box
+├─ docs/                       [MVP]   plan, playbook, cards/, spikes/, adr/
 ├─ pyproject.toml  uv.lock     (uv workspace root)
-├─ package.json  pnpm-workspace.yaml  pnpm-lock.yaml  turbo.json
+├─ package.json  pnpm-workspace.yaml  pnpm-lock.yaml  turbo.json  biome.json  tsconfig.base.json
 └─ justfile
 ```
 
@@ -1125,7 +1126,7 @@ threadhaven/
 
 `just dev` checks that the container runtime (Apple container, Colima or Docker), OmniRoute and the local model server answer, builds the sandbox image if missing, runs `alembic upgrade head` on `./.data/threadhaven.db`, then `turbo run dev` (uvicorn with reload on :8000, Vite on :5173 proxying `/api`). `just test`, `just eval`, `just gen`, `just db-backup` complete the set.
 
-### Docker Compose (self-hosted MVP)
+### Docker Compose (future always-on box; not used on your Mac)
 
 | Service | Why it exists in the MVP |
 | --- | --- |
@@ -1149,7 +1150,7 @@ No Postgres, Redis or worker containers. Running `api` natively under a dedicate
 
 - GitHub Actions; `astral-sh/setup-uv` with cache, `pnpm` store cache, Turborepo cache (local; remote cache optional).
 - Affected-only: `turbo run lint typecheck test --filter=...[origin/main]`; Python packages are Turbo tasks too, so the same graph decides. `contracts`, `compat` and the policy/injection suites always run.
-- Nightly: live-model eval on a small budget (secret key, $2 cap), crash-recovery suite, migration test on both SQLite and (from beta) Postgres.
+- Nightly: live-model eval on the pinned local model and free routes (no paid key, D22), crash-recovery suite, migration test on both SQLite and (from beta) Postgres.
 - Release: tag → changelog → multi-arch image to GHCR with SBOM (`syft`) → signed tag. Desktop builds from beta.
 
 ### Release and migration workflow
@@ -1171,7 +1172,7 @@ No Postgres, Redis or worker containers. Running `api` natively under a dedicate
 | Platform differences | Docker on Windows needs WSL2 | PyInstaller/Nuitka builds per OS and arch; macOS signing and notarization; Windows SmartScreen |
 | Sandbox for W3 | Already present | Still needs Docker/Podman; without it W3 is disabled with an explanation |
 
-**Recommendation:** for development and the MVP, no desktop app: browser plus `just dev` or Compose. For the later desktop distribution, **Tauri 2 with a PyInstaller one-directory sidecar** running the same backend on SQLite in the app-data directory (Nuitka if start-up time or size disappoints). Choose Electron only if WebKit-based webviews on macOS/Linux cause rendering bugs that the web app cannot work around. Treat Apple's open-source container tooling on macOS as a research spike for a Docker-free sandbox, not a plan.
+**Recommendation:** for development and the MVP, no desktop app: browser plus `just dev` or Compose. For the later desktop distribution, **Tauri 2 with a PyInstaller one-directory sidecar** running the same backend on SQLite in the app-data directory (Nuitka if start-up time or size disappoints). Choose Electron only if WebKit-based webviews on macOS/Linux cause rendering bugs that the web app cannot work around. Apple's container tool is already the first sandbox choice (D19); spike S2 confirms it.
 
 ### Testing strategy
 
@@ -1190,13 +1191,13 @@ The scripted **fake model adapter** is the most important test asset: it lets ev
 
 ## 11. Roadmap
 
-Four phases totalling roughly 900–1,420 engineering hours to a 1.0; the MVP lands at 450–700 hours, and the first daily-useful milestone (W2 on your documents) at about 220 hours. Calendar time is a separate number: at 12 h/week the MVP takes 9–13 months; at 20 h/week, 5–8 months.
+Four phases totalling roughly 930–1,450 engineering hours to a 1.0; the MVP lands at 480–730 hours, and the first daily-useful milestone (W2 on your documents) at about 250 hours. Calendar time is a separate number: at 12 h/week the MVP takes 10–14 months; at 20 h/week, 6–9 months.
 
 ### Phases
 
 | Phase | Deliverables | Depends on | Effort (h) | Exit criteria | Major uncertainties | Explicitly excluded |
 | --- | --- | --- | --- | --- | --- | --- |
-| P0 Prototype | Monorepo, `just dev`, codegen + drift CI (F16); auth (F1); OpenAI-compatible adapter + fake adapter; run journal with SSE replay (F5 core, F4 core); web chat with timeline; first read-only tool (keyword search over a sample folder); six spikes | — | 120–160 (incl. \~44 h of spikes) | A question over a sample folder streams an answer citing files; kill -9 on a fake-tool run resumes; CI fails on a deliberately stale client | Spike outcomes (below) | Sandbox, approvals UI, retrieval, memory |
+| P0 Prototype | Monorepo, `just dev`, codegen + drift CI (F16); auth (F1); OpenAI-compatible adapter + fake adapter; run journal with SSE replay (F5 core, F4 core); web chat with timeline; first read-only tool (keyword search over a sample folder); six spikes | — | 155–190 (incl. \~48 h of spikes; card estimates in docs/cards) | A question over a sample folder streams an answer citing files; kill -9 on a fake-tool run resumes; CI fails on a deliberately stale client | Spike outcomes (below) | Sandbox, approvals UI, retrieval, memory |
 | P1 MVP | M1: W2 on your documents: ingestion, hybrid retrieval, citations, budgets (F2, F3, F9, F10, F14). M2: W1 research saved into your knowledge base (F8). M3: W3 policy, approvals, sandbox, artifacts (F6, F7, F11). M4: memory review, skills, eval harness (F12, F13, F15) | P0 | 330–540 | Demo in section 4 passes; D1–D5 criteria met on suites; you used it ≥ 3 times a week for 4 consecutive weeks | Sandbox ergonomics on macOS; local-model tool calling; citation verifier accuracy | MCP, scheduling, sub-agents, messaging, desktop, Postgres |
 | P2 Beta | MCP client + Tool Search; scheduling; agent-proposed skill versions with eval gates; Postgres + pgvector; Web Push approvals; TS CLI; Telegram adapter; fallback models; backup/restore; interactive browser in sandbox; one-level sub-agents | P1 | 200–320 | 8 weeks of daily use; 2 MCP servers in regular use; a weekly scheduled W1 runs unattended within policy; one other developer installs from docs in < 30 min; 0 open high-severity security issues | MCP server quality and auth; Telegram API behaviour | Desktop app, computer use, multi-user |
 | P3 Production 1.0 | Tauri desktop with Python sidecar, signing, notarization, auto-update; upgrade path across 3 versions; security review of policy + sandbox; docs site; optional multi-user isolation; computer use in VM as an experimental flag | P2 | 250–400 | Signed installers for macOS (Linux second); restore drill passes; upgrade test v(n−2) → v(n) passes; review findings closed | Packaging size and start-up time; Apple notarization; whether multi-user is needed at all | Native mobile app, marketplace, hosted SaaS |
@@ -1208,7 +1209,7 @@ gantt
   dateFormat YYYY-MM-DD
   title Threadhaven at 12 h/week (midpoints, not commitments)
   section P0 Prototype
-  Skeleton, journal, SSE, codegen, spikes   :p0, 2026-10-19, 12w
+  Skeleton, journal, SSE, codegen, spikes   :p0, 2026-10-19, 15w
   section P1 MVP
   M1 W2 documents, citations, budgets      :m1, after p0, 10w
   M2 W1 research into knowledge base       :m2, after m1, 8w
@@ -1228,8 +1229,8 @@ Critical path: **F16 contracts → F5 run journal → F4 streaming → F6 policy
 | --- | --- | --- | --- |
 | S1 Hybrid search | FTS5 + `sqlite-vec` recall and latency at 100k chunks on your hardware | 8 h | F9, the Postgres timing |
 | S2 Sandbox on your host | Apple container vs Colima on your Air: no-network mode, limits, mounts, egress proxy, start-up time, RAM | 10 h | F7 (largest risk) |
-| S3 Local tool calling | Two or three local models (8–32B) on our tool schema and W2 tasks | 8 h | D5 target, default agents |
-| S4 Durable execution | Own journal vs DBOS Transact vs LangGraph's SQLite checkpointer: resume semantics with an approval wait (time box raised to 10 h) | 6 h | F5 |
+| S3 Local tool calling | Two or three local models (3–8B, sized for 16 GB) on our tool schema and W2 tasks | 8 h | D5 target, default agents |
+| S4 Durable execution | Own journal vs DBOS Transact vs LangGraph's SQLite checkpointer: resume semantics with an approval wait | 10 h | F5 |
 | S5 Citation verifier | Small entailment model vs LLM judge: precision and cost | 8 h | F10, D3 target |
 
 Added after your answers: **S6 OmniRoute fit (4 h)** — pinned single-target routes, compression off for Threadhaven's key, the served model id in responses, and tool-call fidelity through the gateway for two models. **S3** now runs on your Air with LM Studio (MLX) and Ollama and records RAM and tokens per second alongside success.
@@ -1245,7 +1246,7 @@ The largest risks are human and scope-related, not technical: a solo developer w
 | # | Risk | Type | Likelihood | Impact | Mitigation | Early warning signal |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Scope creep toward reference-project breadth | Product | High | High | Frozen MVP list (section 4); every new idea goes to a "later" list; monthly scope review | > 20% of a month's hours on non-MVP items |
-| 2 | Time and motivation run out before the MVP | Operational | High | High | W2 usable at \~220 h; ship slices you use weekly | < 6 h/week for 3 consecutive weeks |
+| 2 | Time and motivation run out before the MVP | Operational | High | High | W2 usable at \~250 h; ship slices you use weekly | < 6 h/week for 3 consecutive weeks |
 | 3 | Sandbox is slow or awkward on your host (macOS file sharing, start-up time) | Technical | Medium–high | High | Spike S2 first; run the backend on a Linux box if needed; pre-warmed container pool | Container start > 5 s; file-sync errors |
 | 4 | Prompt injection reaches a consequential action | Security | Medium | High | Deterministic policy, taint, egress proxy, action-hash approvals, adversarial suite | Any suite bypass; unexpected egress in proxy logs |
 | 5 | Local models call tools poorly | Technical | High | Medium | Constrained JSON tool mode, small tool sets, cloud for W1/W3, local for W2 | S3 success < 50% |
@@ -1253,7 +1254,7 @@ The largest risks are human and scope-related, not technical: a solo developer w
 | 7 | Data loss (SQLite file, file store) | Operational | Medium | High | Nightly online backup + file-store sync; monthly restore drill | Backup job failure; restore drill fails |
 | 8 | Citation verifier too inaccurate to trust | Technical | Medium | Medium | Spike S5; show "weak" rather than hide; tune on gold set | Precision < 80% after tuning |
 | 9 | Duplicate or unknown external effects (beta onward) | Technical | Low (MVP), medium later | High | Claims before calls, idempotency keys, `needs_attention` | Any `outcome_unknown` not resolved within a day |
-| 10 | Provider API or price changes | Operational | Medium | Medium | Two adapters behind one protocol; user-editable price table; budgets | Adapter test failures in nightly run |
+| 10 | Provider API or price changes | Operational | Medium | Medium | One adapter protocol (an Anthropic adapter is ready to add); user-editable price table; budgets | Adapter test failures in nightly run |
 | 11 | SQLite write contention as use grows | Technical | Low–medium | Medium | Short transactions, WAL, Postgres at beta | `database is locked` / busy-timeout errors |
 | 12 | Reference projects ship the same differentiators | Competitive | High | Low for personal use; medium if commercialised | Measure your outcomes, not feature parity; stay narrow | A reference project closes your measured gap |
 | 13 | Licence contamination from copied code | Legal | Low | High | No copying from AGPL or Open WebUI code; provenance note in ADRs; licence scan in CI | Any file with foreign copyright header |
@@ -1330,8 +1331,8 @@ Every target below is provisional, a hypothesis to measure against rather than a
 | Recovery | Kill-9 resume success; duplicated effects; transient provider errors recovered automatically | ≥ 95%; 0; ≥ 90% | Nightly |
 | Approval correctness | Consequential actions without matching approval; stale-hash approvals accepted; unnecessary asks in a labelled sample | 0; 0; ≤ 10% | PR + monthly sample |
 | Latency | Backend overhead on time-to-first-token; SSE delivery p95; sandbox start p50; retrieval p95 at 100k chunks | ≤ 300 ms; ≤ 500 ms; ≤ 3 s; ≤ 300 ms | Weekly |
-| Cost per successful task | Suite spend ÷ passed tasks, per workflow and model | W1 ≤ $0.50, W3 ≤ $0.40, W2 ≤ $0.10 cloud or $0 local | Weekly |
-| Setup time | Fresh machine with Docker installed → first cited answer, stopwatch | ≤ 15 min (you); ≤ 30 min (outside tester at beta) | Each release |
+| Cost per successful task | Suite spend ÷ passed tasks, per workflow and model | Tokens per passed task (cost is $0 on plans, free tiers and local models); targets set after the first month | Weekly |
+| Setup time | Fresh Mac with the container runtime installed → first cited answer, stopwatch | ≤ 15 min (you); ≤ 30 min (outside tester at beta) | Each release |
 | Ongoing usefulness | Runs per week; % runs accepted without manual fixes; 2-minute weekly note "what I'd have done by hand" | ≥ 3/week (MVP exit), ≥ 10/week (beta); ≥ 70% | Weekly |
 
 **Running evals on free models only (your choice, 2026-10-11).**
@@ -1374,7 +1375,7 @@ No comparison result is claimed in this plan; the first comparison run belongs i
 
 ## 14. Costs and operating burden
 
-On your setup the fixed cost is the two $20 plans you already pay for, and marginal runtime spend can stay at $0; the pay-as-you-go figures further down apply only if you add an API key. The dominant cost is your time: 900–1,420 hours to 1.0 and 2–4 hours a week of upkeep after the MVP.
+On your setup the fixed cost is the two $20 plans you already pay for, and marginal runtime spend can stay at $0; the pay-as-you-go figures further down apply only if you add an API key. The dominant cost is your time: 930–1,450 hours to 1.0 and 2–4 hours a week of upkeep after the MVP.
 
 ### Your setup
 
@@ -1425,10 +1426,10 @@ C_{month} = \sum_{w \in \{W1,W2,W3\}} N_{w}\, \bar{C}_{run,w} + C_{evals} + C_{i
 | Item | Light personal use | Heavy use |
 | --- | --- | --- |
 | Runs per month | W1 13, W2 22, W3 9 | W1 90, W2 300, W3 120 |
-| Model spend (Sonnet 5.5 default) | ~~$8 (~~$6 with W2 local) | ~~$77 (~~$53 with W2 local) |
+| Model spend (Sonnet 5.5 default) | about $8 (about $6 with W2 local) | about $77 (about $53 with W2 local) |
 | Model spend (Opus 5.5 default) | \~$15 | \~$150 |
 | Search API | 104 queries × p\_query | 720 queries × p\_query |
-| Evals | Weekly 20-task live subset + monthly full suite: \~$40/month at \~$0.25/task | Same; evals do not scale with use |
+| Evals | $0 on your setup (local and free routes); with a paid key, weekly 20-task subset + monthly full suite ≈ $40/month at ≈ $0.25/task | Same; evals do not scale with use |
 | Hardware | Existing Mac or Linux box; 16 GB RAM runs an 8B local model; 32 GB recommended for 14–32B | 32–64 GB RAM or a 24 GB GPU for comfortable local W2 at volume |
 | Electricity (always-on box) | W × 720 h ÷ 1000 × price/kWh (e.g. 15 W idle ≈ 11 kWh/month) | Higher under inference load; measure with a plug meter |
 | VPS alternative | 2 vCPU / 4 GB RAM / 40 GB disk is enough without local inference; price as a variable | Same plus storage |
@@ -1440,7 +1441,7 @@ Evals are the largest line item at light use, which is by design: they are what 
 
 ### Development and maintenance effort
 
-- Development: P0 120–160 h, rest of MVP 330–540 h, beta 200–320 h, 1.0 250–400 h (section 11).
+- Development: P0 155–190 h, rest of MVP 330–540 h, beta 200–320 h, 1.0 250–400 h (section 11).
 - Upkeep after MVP: 2–4 h/week on dependency updates, provider API changes, model re-evaluation and backups; more after each new integration.
 
 ### What drives cost, and how limits are enforced
@@ -1477,23 +1478,23 @@ Start with the walking skeleton: contracts, journal and streaming before any fea
 | --- | --- | --- | --- | --- |
 | T1 | Repository scaffold | uv workspace, pnpm + Turborepo, `justfile`, Biome, Ruff, pyright, GitHub Actions skeleton, ADR template | `just dev` serves `GET /api/v1/health` and a Vite page; CI green on lint, typecheck and test for both languages | 6–8 |
 | T2 | Contracts and codegen | `packages/py/contracts`, OpenAPI export command, `@threadhaven/api-client` via `@hey-api/openapi-ts`, drift and `oasdiff` jobs | A deliberately stale client fails CI; a removed field fails `compat` | 5–7 |
-| T3 | Database layer | SQLAlchemy models for Workspace, User, Session, Conversation, Message, Run, Step, RunEvent; Alembic baseline; repository layer with workspace scoping; WAL pragmas | Fresh DB migrates; test proves owned queries without `workspace_id` fail | 8–10 |
+| T3 | Database layer | SQLAlchemy models for Workspace, User, AuthSession, Conversation, Message, Run, Step, RunEvent; Alembic baseline; repository layer with workspace scoping; WAL pragmas | Fresh DB migrates; test proves owned queries without `workspace_id` fail | 8–10 |
 | T4 | Single-user auth | Setup, login, logout, me; argon2; HttpOnly SameSite=Strict session; API token model | 401 without session; e2e login test; lockout after 10 failures | 6–8 |
 | T5 | Model adapters v0 | `ModelAdapter` protocol, normalized `ModelEvent` stream, scripted fake adapter, OpenAI-compatible adapter with streaming tool calls and usage | Shared contract tests pass on the fake; same tests pass against local Ollama when available (skipped otherwise) | 10–14 |
 | T6 | Run supervisor and journal | Run creation, lease + heartbeat, per-step checkpoint, single transition function with table | Transition tests; kill -9 harness resumes 10/10 fake runs from the last checkpoint | 12–16 |
 | T7 | Event log and SSE | Event persistence with per-run `seq`, `GET /runs/{id}/events` with `Last-Event-ID` replay, delta coalescing, heartbeat; `RunEvent` union in OpenAPI | Reconnect test shows no gaps or duplicates; TS event union generated and type-checked | 8–12 |
-| T8 | Agent loop v0 + first tools | Plan → model → tool → observe loop; tool registry with effect classes; `kb.search keyword tool over a sample folder (FTS5); workspace.read_file; untrusted wrapping (web tools move to M2)` | Scripted fake-model test passes; live question over the sample folder returns an answer citing file names; path-traversal and symlink-escape tests pass | 12–16 |
+| T8 | Agent loop v0 + first tools | Plan → model → tool → observe loop; tool registry with effect classes; `kb.search` keyword tool over a sample folder (FTS5); `workspace.read_file`; untrusted wrapping (web tools move to M2) | Scripted fake-model test passes; live question over the sample folder returns an answer citing file names; path-traversal and symlink-escape tests pass | 12–16 |
 | T9 | Web UI v0 | Login, conversation list, chat with streaming timeline (steps, tool calls) on the generated client | Playwright test with fake model passes; page refresh mid-run restores the timeline | 12–16 |
-| T10 | Usage ledger and budgets | UsageRecord per call, price table, pre-call worst-case check, run caps, UI meter | Scripted run with a $0.05 cap stops at the cap with partial results; meter matches ledger | 6–8 |
+| T10 | Usage ledger and budgets | UsageRecord per call, price table, pre-call worst-case check, run caps, UI meter | Scripted run with a 2,000-token cap stops at the cap with partial results; meter matches ledger | 6–8 |
 
-T1–T10 total 85–115 h; with the six spikes (about 44 h) this is the 120–160 h P0 prototype; schedule S2 (sandbox) and S3 (local tool calling) right after T5 because they carry the largest estimate risk.
+T1–T10 are now 24 task cards in docs/cards (109–144 h; P0-24 was added for the conversations and runs API); with the six spikes (about 48 h, docs/spikes) P0 is about 157–192 h; schedule S2 (sandbox) and S3 (local tool calling) right after T5 because they carry the largest estimate risk.
 
 ### First-week plan (about 12 hours)
 
 - [ ] **Session 1 (3 h):** install `uv`, `pnpm`, `just`, LM Studio or Ollama, OmniRoute (localhost only, admin password set, a key for Threadhaven, one pinned Codex-plan route, one free route); start the task diary.
-- [ ] **Session 2 (3 h, Claude Code):** card P0-01 scaffold and P0-02 `AGENTS.md` + `CLAUDE.md`; commit ADR-001 "focused build" and ADR-002 "ideas only from AGPL and Open WebUI".
+- [ ] **Session 2 (3 h, Claude Code):** card P0-01 scaffold and the rest of P0-02 (`AGENTS.md` and `CLAUDE.md` already exist); commit ADR-001 "focused build" and ADR-002 "ideas only from AGPL and Open WebUI".
 - [ ] **Session 3 (3 h, Codex):** cards P0-03 and P0-04 (contracts, OpenAPI export, client generation, drift check); open a test PR that must fail.
-- [ ] **Session 4 (3 h, OpenCode + free model, Claude Code reviews):** card P0-05 (database models and Alembic baseline) against tests already written in P0-02's test plan.
+- [ ] **Session 4 (3 h, OpenCode + free model, Claude Code reviews):** card P0-08 (run state machine), the first Junior pilot card, after Claude Code writes its locked tests.
 - [ ] **End of week check:** `just dev` works from a clean clone in under 10 minutes; CI enforces contracts; you have logged hours per card and at least five diary entries.
 
 ### Decision log (2026-10-11)
@@ -1508,7 +1509,7 @@ T1–T10 total 85–115 h; with the six spikes (about 44 h) this is the 120–16
 | D6 | No Redis or queue in MVP | One process suffices for one user | > 3 concurrent runs routinely or long scheduled jobs |
 | D7 | SSE for streams; WebSockets only for terminal and VNC | One-way streams, replay via event ids | A truly bidirectional feature appears |
 | D8 | Pydantic is the contract; events in OpenAPI; `@hey-api/openapi-ts` | One schema, one generator, drift checked | Generator cannot express the union cleanly |
-| D9 | Docker/Podman sandbox per run, no network by default | Strongest practical boundary on a home server | S2 shows unacceptable start-up time |
+| D9 | Container sandbox per run, no network by default (runtime: D19) | Strong boundary; runtime chosen in D19 | S2 shows unacceptable start-up time |
 | D10 | Deterministic policy; LLMs never authorize | Enforceable against injection | Never |
 | D11 | Memory and skills are proposals until approved | Trust and reversibility | Measured approval fatigue (acceptance > 95% for 8 weeks) |
 | D12 | React + Vite web client; PWA first | Reuse in Tauri and React Native | — |
@@ -1544,13 +1545,13 @@ T1–T10 total 85–115 h; with the six spikes (about 44 h) this is the 120–16
 
 | Decision | Options | Evidence that resolves it |
 | --- | --- | --- |
-| Search provider | Brave, Tavily, Exa, self-hosted SearXNG | Run the 25 W1 questions on each: citation precision, coverage, cost per question |
-| Durable execution | Own journal vs DBOS Transact | Spike S4: resume semantics, code size, SQLite behaviour |
-| Default local model | Two or three 8–32B candidates | Spike S3: W2 success and tool-call validity on your hardware |
+| Search provider | Brave, Tavily, Exa, self-hosted SearXNG | Run the 25 W1 questions on each: citation precision, coverage, and whether a free tier covers your volume (no paid key, D22) |
+| Durable execution | Own journal vs DBOS Transact vs LangGraph | Spike S4: resume semantics, code size, SQLite behaviour |
+| Default local model | Two or three 3–8B candidates | Spike S3: W2 success and tool-call validity on your hardware |
 | Citation verifier | Small entailment model vs LLM judge | Spike S5: precision vs cost on 100 labelled claims |
 | Python version | 3.13 vs 3.14 | Wheel availability for `onnxruntime`, `sqlite-vec`, `pypdfium2` |
-| Host | Always-on Linux box vs Mac | Your answer to question 5; spike S2 timings |
-| Multi-user and business model | Stay personal vs open source vs hosted | Your answer to question 4; 8 weeks of beta use; licensing review |
+| Host | Always-on Linux box vs Mac | Settled: your laptop (D18); revisit if an always-on box appears |
+| Multi-user and business model | Stay personal vs open source vs hosted | Settled for now: personal use only; revisit after 8 weeks of beta use |
 | Postgres timing | Beta vs later | Lock-error rate and corpus size from the usage ledger |
 
-Also open after your answers: Mac memory size (sets local model sizes); whether to add a $5–10 API key (sets eval stability); what may go to free tiers (default: public web only); whether OmniRoute's compression can be disabled per key (spike S6).
+Also open: whether OmniRoute's compression can be disabled per key (spike S6), and which search provider has a usable free tier for W1 (or self-hosted SearXNG). Memory size, the API key question and free-tier data were settled on 2026-10-11 (D21–D23).
