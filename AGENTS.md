@@ -6,10 +6,14 @@ behaviour; TypeScript clients only render state and send input. Read your task c
 build process is `docs/playbook.md`.
 
 ## Commands
-- `just check`   lint + typecheck + tests for changed packages (must be green before you stop)
-- `just gen`     regenerate schemas/openapi.json and the TS client (run after any contract change)
-- `just test <package>`   run one package's tests
-- `just dev`     run the app locally
+- `just check`   whole repo: lint, format check, typecheck, import layers, size limits, tests and
+  the card log row (must be green before you stop)
+- `just gen`     regenerate schemas/openapi.json and the TS client (run after any contract change;
+  a placeholder until P0-04)
+- `just test <package>`   run one package's tests: contracts, core, db, providers, tools, evals,
+  api or web
+- `just fmt`     format Python and TypeScript sources in place
+- `just dev`     run the app locally (API on :8000, web on :5173 proxying /api)
 
 ## Layers (enforced by import-linter; a violation fails CI)
 contracts <- db <- core <- apps/api ; providers, tools, sandbox, retrieval depend only on
