@@ -1,0 +1,47 @@
+#:schema https://developers.openai.com/codex/config-schema.json
+# Threadhaven project config for Codex CLI.
+# Model and provider are left unset so your ChatGPT-plan defaults apply.
+# Multi-agent roles: check `/agent` support in your Codex version.
+
+[features]
+multi_agent = true
+
+[agents]
+max_threads = 3
+max_depth = 1
+
+[agents.code_reviewer]
+description = "Expert code review specialist. Proactively reviews code for quality, security, and maintainability. Use immediately after writing or modifying code. MUST BE USED for all code changes."
+config_file = "agents/code-reviewer.toml"
+
+[agents.fastapi_reviewer]
+description = "Reviews FastAPI applications for async correctness, dependency injection, Pydantic schemas, security, OpenAPI quality, testing, and production readiness."
+config_file = "agents/fastapi-reviewer.toml"
+
+[agents.python_reviewer]
+description = "Expert Python code reviewer specializing in PEP 8 compliance, Pythonic idioms, type hints, security, and performance. Use for all Python code changes. MUST BE USED for Python projects."
+config_file = "agents/python-reviewer.toml"
+
+[agents.rag_pipeline_reviewer]
+description = "Reviews RAG (Retrieval-Augmented Generation) pipelines for retrieval quality, chunking strategy, embedding choices, and evaluation coverage. Invoke when the user builds, modifies, or debugs a RAG system, vector store integration, or asks about retrieval accuracy."
+config_file = "agents/rag-pipeline-reviewer.toml"
+
+[agents.react_reviewer]
+description = "Expert React/JSX code reviewer specializing in hook correctness, render performance, server/client component boundaries, accessibility, and React-specific security. Use for any change touching .tsx/.jsx files or React component logic. MUST BE USED for React projects."
+config_file = "agents/react-reviewer.toml"
+
+[agents.security_reviewer]
+description = "Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injection, unsafe crypto, and OWASP Top 10 vulnerabilities."
+config_file = "agents/security-reviewer.toml"
+
+[agents.silent_failure_hunter]
+description = "Review code for silent failures, swallowed errors, bad fallbacks, and missing error propagation."
+config_file = "agents/silent-failure-hunter.toml"
+
+[agents.type_design_analyzer]
+description = "Analyze type design for encapsulation, invariant expression, usefulness, and enforcement."
+config_file = "agents/type-design-analyzer.toml"
+
+[agents.typescript_reviewer]
+description = "Expert TypeScript/JavaScript code reviewer specializing in type safety, async correctness, Node/web security, and idiomatic patterns. Use for all TypeScript and JavaScript code changes. MUST BE USED for TypeScript/JavaScript projects."
+config_file = "agents/typescript-reviewer.toml"

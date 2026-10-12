@@ -1,0 +1,55 @@
+# AGENTS.md — Threadhaven
+
+Threadhaven is a single-user, local-first agent workspace. Python (FastAPI) owns ALL agent
+behaviour; TypeScript clients only render state and send input. Read your task card first
+(`docs/cards/<ID>.md`; index in `docs/cards/README.md`). The full plan is `docs/plan.md` and the
+build process is `docs/playbook.md`.
+
+## Commands (created by card P0-01; until then, stop and ask)
+- `just check`   lint + typecheck + tests for changed packages (must be green before you stop)
+- `just gen`     regenerate schemas/openapi.json and the TS client (run after any contract change)
+- `just test <package>`   run one package's tests
+- `just dev`     run the app locally
+
+## Layers (enforced by import-linter; a violation fails CI)
+contracts <- db <- core <- apps/api ; providers, tools, sandbox, retrieval depend only on
+contracts and on interfaces in core. Packages never import apps. TS apps import only
+@threadhaven/api-client and @threadhaven/ui. No LLM or MCP SDK in any TypeScript package.
+
+## Rules
+- Change only the files your card lists under "Create/modify". Nothing else.
+- Never edit, skip, weaken or delete a test under `tests/locked/`. If one seems wrong, stop.
+- Never edit existing lint/format configs to make checks pass (a hook blocks it in Claude Code and OpenCode).
+- No new dependencies unless the card names them. No agent or LLM frameworks (LangChain, LangGraph, LiteLLM) unless an ADR approves one.
+- Python 3.13+, full type hints, `X | None`, pyright strict in contracts/core/db, ruff for lint + format. Pydantic v2 for every boundary model.
+- Files <= 300 lines, functions <= 50 lines. Logging via structlog; never print; never log secrets.
+- Async for I/O. No module-level mutable state except settings.
+- Run state changes only through `check_transition()`; tool calls only through `policy.decide()`.
+- UI: add components with the shadcn CLI into packages/ts/ui; no other UI kit, no hand-rolled primitives.
+- Secrets come from the vault at call time; never from `.env`, never in prompts, logs or events.
+
+## Standards to read before editing (path-scoped; files carry "Threadhaven overrides" that win)
+- Any file: `.claude/rules/common/{coding-style,code-review,testing,security,git-workflow}.md`
+- Python: `.claude/rules/python/{coding-style,testing,security}.md`; FastAPI code also `python/fastapi.md`
+- TypeScript: `.claude/rules/typescript/coding-style.md`; React also `.claude/rules/react/*.md`
+
+## Skills (`.agents/skills/`, read by Codex, OpenCode and, via symlink, Claude Code)
+Load the one that matches the task: `contract-first`, `fastapi-patterns`, `python-patterns`,
+`python-testing`, `api-design`, `error-handling`, `verification-loop`, `eval-harness`,
+`e2e-testing`, `agent-harness-construction`, `agent-security-hardening`, `prompt-caching-strategy`,
+`regex-vs-llm-structured-text`, `react-patterns`, `react-testing`, `frontend-a11y`,
+`vite-patterns`, `architecture-decision-records`.
+
+## Reviewers
+Same reviewers in every tool: `.claude/agents/` (Claude Code), `.opencode/agents/` (OpenCode
+subagents, read-only except tdd-guide and build-error-resolver), `.codex/agents/` (Codex roles,
+read-only sandbox). Start OpenCode with `scripts/opencode.sh` so skills load once.
+
+## When stuck
+If anything is ambiguous or a locked test looks wrong, write `docs/cards/<ID>.QUESTIONS.md`
+with the exact question and stop. Do not guess. Two failed `just check` runs after your own
+fixes = stop and report the output.
+
+## Finish
+Branch `card/<ID>-<slug>`, conventional commits, PR description from
+`docs/cards/PR_TEMPLATE.md` (what changed, files, test output, open questions).
