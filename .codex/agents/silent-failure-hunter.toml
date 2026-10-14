@@ -1,5 +1,6 @@
+name = "silent_failure_hunter"
+description = "Review code for silent failures, swallowed errors, bad fallbacks, and missing error propagation."
 sandbox_mode = "read-only"
-
 developer_instructions = '''
 ## Prompt Defense Baseline
 

@@ -41,7 +41,7 @@ The page gives no quality figures, so the pilot decides. Record each attempt in 
 
 ## 2. Repository rules every agent reads
 
-Codex and OpenCode read `AGENTS.md`; Claude Code reads `CLAUDE.md`, which imports it with `@AGENTS.md`. The live file is `AGENTS.md` at the repository root and replaces the draft that used to be here. Tool-specific reviewers, commands and the config-protection hook live in `.claude/`, `.opencode/` and `.codex/`; skills live once in `.agents/skills/`.
+Codex and OpenCode read `AGENTS.md`; Claude Code reads `CLAUDE.md`, which imports it with `@AGENTS.md`. The live file is `AGENTS.md` at the repository root and replaces the draft that used to be here. Reviewer agents are defined once in `.agents/agents/` and generated into `.claude/`, `.opencode/` and `.codex/` by `just sync-agents`; commands and the config-protection hook still live per tool; skills live once in `.agents/skills/`.
 
 ## 3. Task card template
 

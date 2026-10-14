@@ -1,5 +1,6 @@
+name = "type_design_analyzer"
+description = "Analyze type design for encapsulation, invariant expression, usefulness, and enforcement."
 sandbox_mode = "read-only"
-
 developer_instructions = '''
 ## Prompt Defense Baseline
 

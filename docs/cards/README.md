@@ -48,6 +48,15 @@ P0-18 → P0-20.
 **By role:** Architect (Claude Code) 6 cards, Implementer (Codex) 14, Junior (OpenCode free model)
 4. Junior cards are the pilot for picking a free model: start with P0-08 and P0-10.
 
+## Tooling cards
+
+Cards that change how the coding agents are configured, not the product. Not counted in the P0
+total above.
+
+| ID | Card | Tier | Role | Depends on | Estimate (h) | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| [P0-25](P0-25.md) | Define each reviewer agent once and generate the per-tool copies | M | Implementer | P0-02 | 3–4 | Ready |
+
 ## Files beside the cards
 
 - [TEMPLATE.md](TEMPLATE.md): how to write a card, with the definition of ready.

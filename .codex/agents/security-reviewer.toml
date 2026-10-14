@@ -1,5 +1,6 @@
+name = "security_reviewer"
+description = "Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injection, unsafe crypto, and OWASP Top 10 vulnerabilities."
 sandbox_mode = "read-only"
-
 developer_instructions = '''
 > **Threadhaven overrides (take precedence over the text below):**
 > - Backend is Python: skip `npm audit`/express items; use `pnpm audit` for TS packages. Python dependency auditing tools need an ADR before being added.

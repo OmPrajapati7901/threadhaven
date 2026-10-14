@@ -17,6 +17,7 @@ check:
     uv run pyright
     uv run lint-imports
     uv run python scripts/check_sizes.py
+    uv run python scripts/sync_agents.py --check
     uv run pytest
     pnpm biome ci .
     pnpm turbo run typecheck test
@@ -38,6 +39,10 @@ test pkg:
 fmt:
     uv run ruff format .
     pnpm biome format --write .
+
+# Regenerate .claude/agents, .opencode/agents and .codex/agents from .agents/agents.
+sync-agents:
+    uv run python scripts/sync_agents.py
 
 # Regenerate schemas/openapi.json and the TypeScript client.
 gen:
