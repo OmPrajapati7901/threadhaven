@@ -1,5 +1,6 @@
+name = "fastapi_reviewer"
+description = "Reviews FastAPI applications for async correctness, dependency injection, Pydantic schemas, security, OpenAPI quality, testing, and production readiness."
 sandbox_mode = "read-only"
-
 developer_instructions = '''
 > **Threadhaven overrides (take precedence over the text below):**
 > - Run checks with `just check`; type checker is pyright, not mypy. Auth is argon2 + server-side session cookie, not JWT.

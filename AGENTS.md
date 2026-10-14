@@ -13,6 +13,7 @@ build process is `docs/playbook.md`.
 - `just test <package>`   run one package's tests: contracts, core, db, providers, tools, evals,
   api or web
 - `just fmt`     format Python and TypeScript sources in place
+- `just sync-agents`   regenerate the per-tool reviewer agents from `.agents/agents/`
 - `just dev`     run the app locally (API on :8000, web on :5173 proxying /api)
 
 ## Layers (enforced by import-linter; a violation fails CI)
@@ -46,9 +47,11 @@ Load the one that matches the task: `contract-first`, `fastapi-patterns`, `pytho
 `vite-patterns`, `architecture-decision-records`.
 
 ## Reviewers
-Same reviewers in every tool: `.claude/agents/` (Claude Code), `.opencode/agents/` (OpenCode
-subagents, read-only except tdd-guide and build-error-resolver), `.codex/agents/` (Codex roles,
-read-only sandbox). Start OpenCode with `scripts/opencode.sh` so skills load once.
+Each reviewer is defined once in `.agents/agents/<name>.md`; `just sync-agents` writes the copies
+in `.claude/agents/` (Claude Code), `.opencode/agents/` (OpenCode subagents, read-only except
+tdd-guide and build-error-resolver) and `.codex/agents/` (Codex roles, read-only sandbox). Never
+edit a copy; `just check` fails when one drifts.
+Start OpenCode with `scripts/opencode.sh` so skills load once.
 
 ## Card log (`docs/cards/LOG.md`, one row per attempt)
 - Start: before your first change, add a row with the date, card, role, tool / model, attempt

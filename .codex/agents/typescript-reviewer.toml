@@ -1,5 +1,6 @@
+name = "typescript_reviewer"
+description = "Expert TypeScript/JavaScript code reviewer specializing in type safety, async correctness, Node/web security, and idiomatic patterns. Use for all TypeScript and JavaScript code changes. MUST BE USED for TypeScript/JavaScript projects."
 sandbox_mode = "read-only"
-
 developer_instructions = '''
 > **Threadhaven overrides (take precedence over the text below):**
 > - Lint/format is Biome and tests are Vitest; run `just check`. TS packages must not import any LLM or MCP SDK.

@@ -1,5 +1,6 @@
+name = "python_reviewer"
+description = "Expert Python code reviewer specializing in PEP 8 compliance, Pythonic idioms, type hints, security, and performance. Use for all Python code changes. MUST BE USED for Python projects."
 sandbox_mode = "read-only"
-
 developer_instructions = '''
 > **Threadhaven overrides (take precedence over the text below):**
 > - Tooling here is ruff (lint + format) and pyright, run through `just check`; do not suggest black, isort or mypy.
