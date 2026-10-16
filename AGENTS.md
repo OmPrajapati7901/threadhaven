@@ -52,8 +52,10 @@ Load the one that matches the task: `contract-first`, `fastapi-patterns`, `pytho
 ## Reviewers
 Each reviewer is defined once in `.agents/agents/<name>.md`; `just sync-agents` writes the copies
 in `.claude/agents/` (Claude Code), `.opencode/agents/` (OpenCode subagents, read-only except
-tdd-guide and build-error-resolver) and `.codex/agents/` (Codex roles, read-only sandbox). Never
-edit a copy; `just check` fails when one drifts.
+tdd-guide and build-error-resolver) and `.codex/agents/` (Codex roles). Never edit a copy;
+`just check` fails when one drifts. Codex roles inherit the parent session's sandbox (Codex ignores
+their `sandbox_mode` line), so a role is read-only only when you start Codex with
+`--sandbox read-only`; their instructions alone do not stop edits.
 Start OpenCode with `scripts/opencode.sh` so skills load once.
 
 ## Card log (`docs/cards/LOG.md`, one row per attempt)
