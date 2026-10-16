@@ -124,10 +124,10 @@ Define semantic constraints, not only syntax. For example, document whether
 Prefer generated types over handwritten copies:
 
 ```bash
-npm run generate:api-types
+just gen   # schemas/openapi.json and the @hey-api/openapi-ts client (a placeholder until P0-04)
 ```
 
-Back that script with the repository's existing, pinned OpenAPI generator.
+Once P0-04 replaces the placeholder, `just check` fails when the generated files drift from the contracts.
 
 ```typescript
 import type { components } from "./generated/api";

@@ -1,27 +1,27 @@
 ---
-description: Analyze coverage, identify gaps, and generate missing tests toward the target threshold.
+description: Find untested branches and error paths, and generate the missing tests.
 ---
 
 # Test Coverage
 
-Analyze test coverage, identify gaps, and generate missing tests to reach 80%+ coverage.
+Find untested branches and error paths and generate the missing tests. Threadhaven has no coverage
+percentage gate (`.claude/rules/common/testing.md`): the goal is a test for every branch and error
+path, not a number. Never edit `tests/locked/`.
 
-## Step 1: Detect Test Framework
+## Step 1: Run Coverage
 
-| Indicator | Coverage Command |
-|-----------|-----------------|
-| `jest.config.*` or `package.json` jest | `npx jest --coverage --coverageReporters=json-summary` |
-| `vitest.config.*` | `npx vitest run --coverage` |
-| `pytest.ini` / `pyproject.toml` pytest | `pytest --cov=src --cov-report=json` |
-| `Cargo.toml` | `cargo llvm-cov --json` |
-| `pom.xml` with JaCoCo | `mvn test jacoco:report` |
-| `go.mod` | `go test -coverprofile=coverage.out ./...` |
+Coverage tools are not project dependencies, so run them ad hoc:
+
+| Side | Coverage Command |
+|------|-----------------|
+| Python | `uv run --with pytest-cov pytest --cov --cov-branch --cov-report=json` |
+| TypeScript | `@vitest/coverage-v8` is not installed: read the tests and source instead, or ask for a card that adds it |
 
 ## Step 2: Analyze Coverage Report
 
 1. Run the coverage command
 2. Parse the output (JSON summary or terminal output)
-3. List files **below 80% coverage**, sorted worst-first
+3. List files with uncovered lines or branches, sorted worst-first
 4. For each under-covered file, identify:
    - Untested functions or methods
    - Missing branch coverage (if/else, switch, error paths)
@@ -38,9 +38,9 @@ For each under-covered file, generate tests following this priority:
 
 ### Test Generation Rules
 
-- Place tests adjacent to source: `foo.ts` → `foo.test.ts` (or project convention)
+- Python tests go in the package's `tests/` directory (never `tests/locked/`); TS tests sit beside the source: `foo.ts` → `foo.test.ts`
 - Use existing test patterns from the project (import style, assertion library, mocking approach)
-- Mock external dependencies (database, APIs, file system)
+- Fake external dependencies; mock model calls with the scripted fake adapter
 - Each test should be independent — no shared mutable state between tests
 - Name tests descriptively: `test_create_user_with_duplicate_email_returns_409`
 
@@ -48,7 +48,7 @@ For each under-covered file, generate tests following this priority:
 
 1. Run the full test suite — all tests must pass
 2. Re-run coverage — verify improvement
-3. If still below 80%, repeat Step 3 for remaining gaps
+3. If branches or error paths are still uncovered, repeat Step 3
 
 ## Step 5: Report
 
@@ -57,11 +57,11 @@ Show before/after comparison:
 ```
 Coverage Report
 ──────────────────────────────
-File                   Before  After
-src/services/auth.ts   45%     88%
-src/utils/validation.ts 32%    82%
+File                                   Before  After
+packages/py/core/src/threadhaven_core/runs.py   45%   88%
+apps/web/src/lib/format.ts                      32%   82%
 ──────────────────────────────
-Overall:               67%     84%  PASS:
+Uncovered error paths left: 0
 ```
 
 ## Focus Areas

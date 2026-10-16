@@ -1,10 +1,10 @@
 ---
 name: react-patterns
-description: React 18/19 patterns including hooks discipline, server/client component boundaries, Suspense + error boundaries, form actions, data fetching, state management decision trees, and accessibility-first composition. Use when writing or reviewing React components.
+description: React 18/19 patterns including hooks discipline, Suspense + error boundaries, form actions, data fetching, state management decision trees, and accessibility-first composition. Use when writing or reviewing React components.
 ---
 
 > **Threadhaven overrides (take precedence over the text below):**
-> - The web app is a Vite + React SPA with TanStack Router/Query and shadcn/ui; there are no Server Components. Skip the RSC/Next.js sections.
+> - The web app is a Vite + React SPA with TanStack Router/Query and shadcn/ui; there are no Server Components or Server Actions.
 > - The client never calls a model or a tool; it renders backend state and sends input through `@threadhaven/api-client`.
 
 
@@ -19,9 +19,8 @@ Idiomatic React 18/19 patterns for building robust, accessible, performant compo
 - Designing state shape or component composition
 - Migrating class components or older `forwardRef`/`useEffect`-heavy code
 - Choosing between local state, lifted state, context, and external stores
-- Working with Server Components / Client Components (Next.js App Router, RSC)
 - Implementing forms with React 19 actions or controlled inputs
-- Wiring data fetching with TanStack Query / SWR / RSC
+- Wiring data fetching with TanStack Query over the generated API client
 
 ## Core Principles
 
@@ -56,7 +55,7 @@ React has no inheritance model for components. Compose with `children`, render p
 
 ## Hooks Discipline
 
-See [rules/react/hooks.md](../../rules/react/hooks.md) for the full ruleset. Highlights:
+See `.claude/rules/react/hooks.md` for the full ruleset. Highlights:
 
 - Top-level only, never conditional
 - Cleanup every subscription, interval, listener
@@ -77,44 +76,13 @@ Used across distant branches AND low-frequency reads (theme, auth, locale)?
   -> React Context
 
 High-frequency updates shared across the tree?
-  -> external store (Zustand, Jotai, Redux Toolkit)
+  -> external store (a new dependency: needs an ADR first)
 
 Derived from a server?
-  -> server-state library (TanStack Query, SWR, RSC fetch)
+  -> TanStack Query over @threadhaven/api-client
 ```
 
 Most pages do not need context or a global store. Resist abstraction until duplicated lifting becomes painful.
-
-## Server / Client Components (RSC)
-
-```tsx
-// Server Component - default, async, never ships JS for itself
-export default async function ProductPage({ params }: { params: { id: string } }) {
-  const product = await db.product.findUnique({ where: { id: params.id } });
-  if (!product) notFound();
-  return <ProductView product={product} />;
-}
-
-// Client Component - opt in with "use client"
-"use client";
-export function AddToCartButton({ productId }: { productId: string }) {
-  const [pending, startTransition] = useTransition();
-  return (
-    <button
-      disabled={pending}
-      onClick={() => startTransition(() => addToCart(productId))}
-    >
-      {pending ? "Adding..." : "Add to cart"}
-    </button>
-  );
-}
-```
-
-Boundaries:
-
-- Server -> Client: pass serializable props or `children`
-- Client -> Server: invoke Server Actions via `<form action={...}>` or imperatively from event handlers
-- Never `import` a Server Component from a Client Component file — compose them via `children` instead
 
 ## Suspense + Error Boundaries
 
@@ -134,22 +102,21 @@ Boundaries:
 
 ### React 19 form actions (preferred for new code)
 
+The action is a client function that calls the generated API client; the backend validates with
+Pydantic and returns a typed error contract.
+
 ```tsx
-"use client";
 import { useActionState } from "react";
 
 const initial = { error: null as string | null };
 
-async function updateUserAction(_prev: typeof initial, formData: FormData) {
-  "use server";
-  const parsed = UserSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: "Invalid input" };
-  await db.user.update({ where: { id: parsed.data.id }, data: parsed.data });
-  return { error: null };
+async function renameAction(_prev: typeof initial, formData: FormData) {
+  const { error } = await renameConversation({ body: { title: String(formData.get("name")) } });
+  return { error: error ? "Could not save" : null };
 }
 
 export function UserForm() {
-  const [state, formAction, pending] = useActionState(updateUserAction, initial);
+  const [state, formAction, pending] = useActionState(renameAction, initial);
   return (
     <form action={formAction}>
       <input name="name" required />
@@ -166,17 +133,15 @@ Use controlled when the value drives other UI, formats on every keystroke, or im
 
 ### Complex forms
 
-For multi-step forms, dynamic field arrays, or cross-field validation: use a library (React Hook Form, TanStack Form). Roll-your-own state management for forms past trivial complexity is a maintenance trap.
+For multi-step forms, dynamic field arrays, or cross-field validation, a form library is a new dependency: a card must name it. Roll-your-own state management for forms past trivial complexity is a maintenance trap.
 
 ## Data Fetching Decision Matrix
 
 | Need | Tool |
 |---|---|
-| Per-request data in Next.js App Router | RSC `await fetch()` |
-| Client-side cache + mutations + invalidation | TanStack Query |
-| Lightweight client cache + revalidation | SWR |
-| Real-time subscriptions | Server-Sent Events, WebSockets, or the lib's subscription API |
-| One-off fire-and-forget | `fetch()` in an event handler |
+| Client-side cache + mutations + invalidation | TanStack Query over `@threadhaven/api-client` |
+| Run timelines and live events | Server-Sent Events (plan section 8), resumed with the last event id |
+| One-off fire-and-forget | A generated-client call in an event handler |
 
 Avoid `useEffect` + `fetch` for application data — race conditions, no cache, no retry, no Suspense integration.
 
@@ -253,25 +218,23 @@ Wrap a component in `React.memo` only when:
 - Every interactive element must be reachable by keyboard
 - Form inputs need labels — `<label htmlFor>` or `aria-label` if visually labeled by an icon
 - Manage focus on route changes and modal open/close
-- Run `axe` in component tests (see [skills/react-testing](../react-testing/SKILL.md))
-- Cross-link: [skills/accessibility/SKILL.md](../accessibility/SKILL.md) covers WCAG criteria and pattern libraries
+- Axe checks run in Playwright (see [skills/e2e-testing](../e2e-testing/SKILL.md))
+- Cross-link: [skills/frontend-a11y/SKILL.md](../frontend-a11y/SKILL.md) covers WCAG criteria and patterns; shadcn/ui (Radix) gives focus handling
 
 ## Routing
 
-This skill is router-agnostic. The patterns above work with React Router, TanStack Router, Next.js App Router, Remix Router. Router-specific patterns (loaders, actions, nested layouts) follow the router's documentation — those are framework concerns layered on top of React core.
+The web app uses TanStack Router. Router-specific patterns (loaders, search params, nested layouts) follow its documentation.
 
 ## Out of Scope (Pointer Sections)
 
-- **Next.js specifics**: App Router data loading, Route Handlers, Middleware, Parallel Routes — separate concern, use Next.js docs
 - **React Native**: Platform-specific patterns differ enough to warrant a separate `react-native-patterns` skill (not present yet)
-- **Remix**: Loader/action conventions overlap with RSC but follow Remix docs
 
 ## Related
 
-- Rules: [rules/react/](../../rules/react/) — coding-style, hooks, patterns, security, testing
-- Skills: [react-performance](../react-performance/SKILL.md) for the Vercel-derived performance ruleset, [frontend-patterns](../frontend-patterns/SKILL.md) for cross-framework UI concerns, [accessibility](../accessibility/SKILL.md), [angular-developer](../angular-developer/SKILL.md) for framework comparison
-- Agents: `react-reviewer` for code review, `react-build-resolver` for build/bundler errors
-- Commands: `/react-review`, `/react-build`, `/react-test`
+- Rules: `.claude/rules/react/` — coding-style, hooks, patterns, security, testing
+- Skills: [vite-patterns](../vite-patterns/SKILL.md), [frontend-a11y](../frontend-a11y/SKILL.md), [react-testing](../react-testing/SKILL.md)
+- Agents: `react-reviewer` for code review, `build-error-resolver` for build errors
+- Commands: `/react-review`, `/test-coverage`
 
 ## Examples
 
@@ -307,7 +270,6 @@ function SearchBox() {
 ### Optimistic UI with React 19 `useOptimistic`
 
 ```tsx
-"use client";
 import { useOptimistic } from "react";
 
 export function MessageList({ messages }: { messages: Message[] }) {

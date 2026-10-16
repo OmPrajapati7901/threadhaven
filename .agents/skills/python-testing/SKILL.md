@@ -43,13 +43,9 @@ def add(a, b):
 
 ### Coverage Requirements
 
-- **Target**: 80%+ code coverage
-- **Critical paths**: 100% coverage required
-- Use `pytest --cov` to measure coverage
-
-```bash
-pytest --cov=mypackage --cov-report=term-missing --cov-report=html
-```
+- **No percentage gate** in Threadhaven: every new branch and error path needs its own test, and
+  the card's locked tests must pass
+- `pytest-cov` is not a dependency; for a one-off report use `uv run --with pytest-cov pytest --cov`
 
 ## pytest Fundamentals
 
@@ -311,54 +307,18 @@ def test_database_operations(db):
     assert result is not None
 ```
 
-## Markers and Test Selection
+## Test Selection
 
-### Custom Markers
-
-```python
-# Mark slow tests
-@pytest.mark.slow
-def test_slow_operation():
-    time.sleep(5)
-
-# Mark integration tests
-@pytest.mark.integration
-def test_api_integration():
-    response = requests.get("https://api.example.com")
-    assert response.status_code == 200
-
-# Mark unit tests
-@pytest.mark.unit
-def test_unit_logic():
-    assert calculate(2, 3) == 5
-```
-
-### Run Specific Tests
+Threadhaven registers no custom markers and runs with `--strict-markers`, so `@pytest.mark.slow`,
+`unit` or `integration` fail. Select tests by path or name instead:
 
 ```bash
-# Run only fast tests
-pytest -m "not slow"
-
-# Run only integration tests
-pytest -m integration
-
-# Run integration or slow tests
-pytest -m "integration or slow"
-
-# Run tests marked as unit but not slow
-pytest -m "unit and not slow"
+just test core                                   # one package
+uv run pytest packages/py/core/tests/test_run.py # one file
+uv run pytest -k "transition"                    # by name
 ```
 
-### Configure Markers in pytest.ini
-
-```ini
-[pytest]
-markers =
-    slow: marks tests as slow
-    integration: marks tests as integration tests
-    unit: marks tests as unit tests
-    django: marks tests as requiring Django
-```
+Live-model evals are not marked tests: they run from `packages/py/evals` (plan section 13).
 
 ## Mocking and Patching
 
@@ -647,8 +607,8 @@ class TestUserService:
 - **Use fixtures**: Eliminate duplication with fixtures
 - **Mock external dependencies**: Don't depend on external services
 - **Test edge cases**: Empty inputs, None values, boundary conditions
-- **Aim for 80%+ coverage**: Focus on critical paths
-- **Keep tests fast**: Use marks to separate slow tests
+- **Test every branch and error path**: Coverage numbers are advisory
+- **Keep tests fast**: Mock the model with the scripted fake adapter
 
 ### DON'T
 
@@ -724,46 +684,21 @@ class TestCalculator:
 
 ## pytest Configuration
 
-### pytest.ini
-
-```ini
-[pytest]
-testpaths = tests
-python_files = test_*.py
-python_classes = Test*
-python_functions = test_*
-addopts =
-    --strict-markers
-    --disable-warnings
-    --cov=mypackage
-    --cov-report=term-missing
-    --cov-report=html
-markers =
-    slow: marks tests as slow
-    integration: marks tests as integration tests
-    unit: marks tests as unit tests
-```
-
-### pyproject.toml
+Threadhaven configures pytest once, in the root `pyproject.toml` (agents do not edit it):
 
 ```toml
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = [
-    "--strict-markers",
-    "--cov=mypackage",
-    "--cov-report=term-missing",
-    "--cov-report=html",
-]
-markers = [
-    "slow: marks tests as slow",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--import-mode=importlib", "--strict-markers"]
+filterwarnings = ["error"]
+testpaths = ["apps/*/tests", "packages/py/*/tests", "scripts/tests"]
 ```
+
+- `--strict-markers` with no custom markers registered: `@pytest.mark.unit`, `slow` or
+  `integration` fail. Separate tests by directory instead.
+- `filterwarnings = ["error"]`: a warning fails the test; fix its cause.
+- `asyncio_mode = "auto"`: async tests and fixtures need no `@pytest.mark.asyncio`.
 
 ## Running Tests
 
@@ -780,11 +715,8 @@ pytest tests/test_utils.py::test_function
 # Run with verbose output
 pytest -v
 
-# Run with coverage
-pytest --cov=mypackage --cov-report=html
-
-# Run only fast tests
-pytest -m "not slow"
+# Run one package (contracts, core, db, providers, tools, evals, api)
+just test core
 
 # Run until first failure
 pytest -x
@@ -809,11 +741,9 @@ pytest --pdb
 | `pytest.raises()` | Test expected exceptions |
 | `@pytest.fixture()` | Create reusable test fixtures |
 | `@pytest.mark.parametrize()` | Run tests with multiple inputs |
-| `@pytest.mark.slow` | Mark slow tests |
-| `pytest -m "not slow"` | Skip slow tests |
 | `@patch()` | Mock functions and classes |
 | `tmp_path` fixture | Automatic temp directory |
-| `pytest --cov` | Generate coverage report |
+| `uv run --with pytest-cov pytest --cov` | One-off coverage report (not a gate) |
 | `assert` | Simple and readable assertions |
 
 **Remember**: Tests are code too. Keep them clean, readable, and maintainable. Good tests catch bugs; great tests prevent them.

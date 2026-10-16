@@ -4,9 +4,6 @@ paths:
   - "packages/py/**/*.py"
 ---
 
-> **Threadhaven overrides (take precedence over the text below):**
-> - Auth here is a server-side session cookie, not JWT: ignore the JWT line in Security.
-
 # FastAPI Rules
 
 Use these rules for FastAPI projects alongside the general Python rules.
@@ -48,8 +45,9 @@ Do not create `SessionLocal()` or long-lived clients inside route handlers.
 
 - Keep CORS origins environment-specific.
 - Do not combine wildcard origins with credentialed CORS.
-- Validate JWT expiry, issuer, audience, and algorithm.
-- Rate-limit auth and write-heavy endpoints.
+- Auth is an argon2 password hash plus a server-side session in an HttpOnly cookie, and scoped API
+  tokens; no JWT.
+- Rate-limit the auth endpoints (single user on localhost).
 - Redact credentials, cookies, authorization headers, and tokens from logs.
 
 ## Testing

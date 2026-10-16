@@ -4,9 +4,8 @@ description: Pythonic idioms, PEP 8 standards, type hints, and best practices fo
 ---
 
 > **Threadhaven overrides (take precedence over the text below):**
-> - Python 3.13+: built-in generics and `X | None`; never `typing.List`, `Dict` or `Optional` in new code.
-> - Log with structlog, never `print` or `logging.basicConfig`.
-> - Pydantic models for anything crossing the API, journal or tool boundary; dataclasses only for internal values. Tooling is ruff + pyright.
+> - Python 3.14 (ADR-0003): built-in generics and `X | None`; never `typing.List`, `Dict` or `Optional` in new code.
+> - Pydantic models for anything crossing the API, journal or tool boundary; dataclasses only for internal values.
 
 
 # Python Development Patterns
@@ -43,13 +42,11 @@ def get_active_users(u):
 Avoid magic; be clear about what your code does.
 
 ```python
-# Good: Explicit configuration
-import logging
+# Good: Explicit, structured logging (structlog; never print or logging.basicConfig)
+import structlog
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+log = structlog.get_logger()
+log.info("run_started", run_id=run_id)
 
 # Bad: Hidden side effects
 import some_module
@@ -81,48 +78,38 @@ def get_value(dictionary: dict, key: str, default_value: Any = None) -> Any:
 ### Basic Type Annotations
 
 ```python
-from typing import Optional, List, Dict, Any
+from typing import Any
 
 def process_user(
     user_id: str,
-    data: Dict[str, Any],
-    active: bool = True
-) -> Optional[User]:
+    data: dict[str, Any],
+    active: bool = True,
+) -> User | None:
     """Process a user and return the updated User or None."""
     if not active:
         return None
     return User(user_id, data)
 ```
 
-### Modern Type Hints (Python 3.9+)
+### Modern Type Hints
 
 ```python
-# Python 3.9+ - Use built-in types
+# Built-in generics; never typing.List, Dict or Optional
 def process_items(items: list[str]) -> dict[str, int]:
-    return {item: len(item) for item in items}
-
-# Python 3.8 and earlier - Use typing module
-from typing import List, Dict
-
-def process_items(items: List[str]) -> Dict[str, int]:
     return {item: len(item) for item in items}
 ```
 
 ### Type Aliases and TypeVar
 
 ```python
-from typing import TypeVar, Union
-
-# Type alias for complex types
-JSON = Union[dict[str, Any], list[Any], str, int, float, bool, None]
+# Type alias for complex types (PEP 695 `type` statement)
+type JSON = dict[str, Any] | list[Any] | str | int | float | bool | None
 
 def parse_json(data: str) -> JSON:
     return json.loads(data)
 
-# Generic types
-T = TypeVar('T')
-
-def first(items: list[T]) -> T | None:
+# Generic types (PEP 695 type parameters, no TypeVar)
+def first[T](items: list[T]) -> T | None:
     """Return the first item or None if list is empty."""
     return items[0] if items else None
 ```
@@ -540,14 +527,13 @@ import os
 import sys
 from pathlib import Path
 
-import requests
+import httpx
 from fastapi import FastAPI
 
-from mypackage.models import User
-from mypackage.utils import format_name
+from threadhaven_contracts.models import User
+from threadhaven_core.utils import format_name
 
-# Good: Use isort for automatic import sorting
-# pip install isort
+# Good: ruff's isort rules sort imports (`uv run ruff check --select I --fix .`; `just check` flags them)
 ```
 
 ### __init__.py for Package Exports
@@ -625,67 +611,17 @@ result = buffer.getvalue()
 ### Essential Commands
 
 ```bash
-# Code formatting
-black .
-isort .
-
-# Linting
-ruff check .
-pylint mypackage/
-
-# Type checking
-mypy .
-
-# Testing
-pytest --cov=mypackage --cov-report=html
-
-# Security scanning
-bandit -r .
-
-# Dependency management
-pip-audit
-safety check
+just fmt                     # ruff format (Python) and Biome (TypeScript)
+uv run ruff check .          # lint, including import order (I) and bandit checks (S)
+uv run pyright               # types; strict in contracts, core, db
+uv run lint-imports          # layer rules
+just test <package>          # one package's tests
+just check                   # the full gate
 ```
 
-### pyproject.toml Configuration
-
-```toml
-[project]
-name = "mypackage"
-version = "1.0.0"
-requires-python = ">=3.9"
-dependencies = [
-    "requests>=2.31.0",
-    "pydantic>=2.0.0",
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest>=7.4.0",
-    "pytest-cov>=4.1.0",
-    "black>=23.0.0",
-    "ruff>=0.1.0",
-    "mypy>=1.5.0",
-]
-
-[tool.black]
-line-length = 88
-target-version = ['py39']
-
-[tool.ruff]
-line-length = 88
-select = ["E", "F", "I", "N", "W"]
-
-[tool.mypy]
-python_version = "3.9"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--cov=mypackage --cov-report=term-missing"
-```
+Do not add black, isort, mypy, pylint or bandit; ruff and pyright cover them. Dependencies are
+managed with uv (`uv add` only when a card names the dependency); the configuration lives in the
+root `pyproject.toml`, `ruff.toml` and `pyrightconfig.json`, which agents do not edit.
 
 ## Quick Reference: Python Idioms
 

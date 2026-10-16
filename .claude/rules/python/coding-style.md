@@ -4,21 +4,20 @@ paths:
   - "**/*.pyi"
 ---
 
-> **Threadhaven overrides (take precedence over the text below):**
-> - Formatting and import sorting: `ruff format` and ruff's isort rules. Typing: pyright (strict in contracts, core, db). Not black, isort or mypy.
-
 # Python Coding Style
 
 > This file extends [common/coding-style.md](../common/coding-style.md) with Python specific content.
 
 ## Standards
 
-- Follow **PEP 8** conventions
-- Use **type annotations** on all function signatures
+- Follow **PEP 8** conventions (line length 100, set in `ruff.toml`)
+- Use **type annotations** on all function signatures; `X | None`, built-in generics
+- Python 3.14 (ADR-0003)
 
 ## Immutability
 
-Prefer immutable data structures:
+Prefer immutable data structures. Pydantic v2 models (`frozen=True`) for anything that crosses
+the API, journal or tool boundary; frozen dataclasses only for internal values:
 
 ```python
 from dataclasses import dataclass
@@ -37,9 +36,10 @@ class Point(NamedTuple):
 
 ## Formatting
 
-- **black** for code formatting
-- **isort** for import sorting
-- **ruff** for linting
+- **ruff format** for code formatting (`just fmt`)
+- **ruff** for linting and import sorting (its isort rules: `uv run ruff check --select I --fix .`)
+- **pyright** for type checking (strict in contracts, core, db)
+- Do not add black, isort or mypy
 
 ## Reference
 

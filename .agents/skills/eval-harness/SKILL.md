@@ -63,10 +63,10 @@ Deterministic checks using code:
 grep -q "export function handleAuth" src/auth.ts && echo "PASS" || echo "FAIL"
 
 # Check if tests pass
-npm test -- --testPathPattern="auth" && echo "PASS" || echo "FAIL"
+uv run pytest -k auth && echo "PASS" || echo "FAIL"
 
 # Check if build succeeds
-npm run build && echo "PASS" || echo "FAIL"
+just check && echo "PASS" || echo "FAIL"
 ```
 
 ### 2. Model-Based Grader
@@ -136,7 +136,7 @@ Write code to pass the defined evals.
 [Run each capability eval, record PASS/FAIL]
 
 # Run regression evals
-npm test -- --testPathPattern="existing"
+uv run pytest packages/py/evals
 
 # Generate report
 ```

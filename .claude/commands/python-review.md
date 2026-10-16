@@ -9,9 +9,9 @@ This command invokes the **python-reviewer** agent for comprehensive Python-spec
 ## What This Command Does
 
 1. **Identify Python Changes**: Find modified `.py` files via `git diff`
-2. **Run Static Analysis**: Execute `ruff`, `mypy`, `pylint`, `black --check`
+2. **Run Static Analysis**: Execute `ruff check`, `ruff format --check`, `pyright` and `lint-imports`
 3. **Security Scan**: Check for SQL injection, command injection, unsafe deserialization
-4. **Type Safety Review**: Analyze type hints and mypy errors
+4. **Type Safety Review**: Analyze type hints and pyright errors (strict in contracts, core, db)
 5. **Pythonic Code Check**: Verify code follows PEP 8 and Python best practices
 6. **Generate Report**: Categorize issues by severity
 
@@ -46,7 +46,7 @@ Use `/python-review` when:
 ### MEDIUM (Consider)
 - PEP 8 formatting violations
 - Missing docstrings on public functions
-- Print statements instead of logging
+- Print statements or stdlib logging instead of structlog
 - Inefficient string operations
 - Magic numbers without named constants
 - Not using f-strings for formatting
@@ -56,22 +56,18 @@ Use `/python-review` when:
 
 ```bash
 # Type checking
-mypy .
+uv run pyright
 
-# Linting and formatting
-ruff check .
-black --check .
-isort --check-only .
+# Linting (including import order and the bandit S rules) and formatting
+uv run ruff check .
+uv run ruff format --check .
 
-# Security scanning
-bandit -r .
-
-# Dependency audit
-pip-audit
-safety check
+# Layer rules and size limits
+uv run lint-imports
+uv run python scripts/check_sizes.py
 
 # Testing
-pytest --cov=app --cov-report=term-missing
+uv run pytest
 ```
 
 ## Example Usage
@@ -87,10 +83,9 @@ Agent:
 - app/services/auth.py (modified)
 
 ## Static Analysis Results
-✓ ruff: No issues
-✓ mypy: No errors
-WARNING: black: 2 files need reformatting
-✓ bandit: No security issues
+✓ ruff check: No issues (S rules included)
+✓ pyright: No errors
+WARNING: ruff format: 2 files need reformatting
 
 ## Issues Found
 
@@ -132,7 +127,7 @@ def get_user(user_id):  # Bad
 ```
 Fix: Add type hints
 ```python
-def get_user(user_id: str) -> Optional[User]:  # Good
+def get_user(user_id: str) -> User | None:  # Good
     return db.find(user_id)
 ```
 
@@ -158,7 +153,7 @@ with open("config.json") as f:  # Good
 Recommendation: FAIL: Block merge until CRITICAL issue is fixed
 
 ## Formatting Required
-Run: `black app/routes/user.py app/services/auth.py`
+Run: `just fmt`
 ```
 
 ## Approval Criteria
@@ -171,19 +166,12 @@ Run: `black app/routes/user.py app/services/auth.py`
 
 ## Integration with Other Commands
 
-- Use the `tdd-workflow` skill first to ensure tests pass
+- Use `just check` first to ensure tests pass
 - Use `/code-review` for non-Python specific concerns
-- Use `/python-review` before committing
-- Use `/build-fix` if static analysis tools fail
+- Use `/fastapi-review` for routers, dependencies and schemas
+- Use the `build-error-resolver` agent if static analysis tools fail
 
 ## Framework-Specific Reviews
-
-### Django Projects
-The reviewer checks for:
-- N+1 query issues (use `select_related` and `prefetch_related`)
-- Missing migrations for model changes
-- Raw SQL usage when ORM could work
-- Missing `transaction.atomic()` for multi-step operations
 
 ### FastAPI Projects
 The reviewer checks for:
@@ -192,13 +180,6 @@ The reviewer checks for:
 - Response models correctness
 - Proper async/await usage
 - Dependency injection patterns
-
-### Flask Projects
-The reviewer checks for:
-- Context management (app context, request context)
-- Proper error handling
-- Blueprint organization
-- Configuration management
 
 ## Related
 

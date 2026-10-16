@@ -34,8 +34,7 @@ my_app/
 |-- tests/
 |   |-- conftest.py
 |   `-- test_users.py
-|-- pyproject.toml
-`-- .env
+`-- pyproject.toml
 ```
 
 ---
@@ -48,38 +47,32 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import settings
-from app.database import engine, Base
+from app.database import engine
 from app.routers import users
+from threadhaven_core.settings import Settings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Automatically create tables on startup for ease of use in dev/demo environments.
-    # For strict production applications, manage schemas via Alembic migrations instead.
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # Schema changes run through Alembic migrations only; never Base.metadata.create_all here.
     yield
     # Shutdown: close pooled resources.
     await engine.dispose()
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(
-        title=settings.app_name,
-        version=settings.app_version,
-        lifespan=lifespan,
-    )
+    settings = Settings()
+    app = FastAPI(title="Threadhaven", lifespan=lifespan)
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.allowed_origins,
-        allow_credentials=settings.allow_credentials,
-        allow_methods=settings.allowed_methods,
-        allow_headers=settings.allowed_headers,
+        allow_origins=settings.allowed_origins,  # the app origin only
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Content-Type"],
     )
 
-    app.include_router(users.router, prefix="/users", tags=["users"])
+    app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 
     return app
 
@@ -91,32 +84,27 @@ app = create_app()
 
 ## Configuration with pydantic-settings
 
+Settings live in `packages/py/core/src/threadhaven_core/settings.py` and read only
+`THREADHAVEN_*` environment variables; there is no `.env` file. They hold non-secret values and the
+vault key path. Secrets (provider keys, the session signing key) come from the vault at call time,
+never from settings.
+
 ```python
-# app/config.py
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(env_prefix="THREADHAVEN_", extra="ignore")
 
-    app_name: str = "My App"
-    app_version: str = "0.1.0"
-    debug: bool = False
-
-    database_url: str
-    secret_key: str
-    algorithm: str = "HS256"
-    access_token_expire_minutes: int = 30
-
-    # Pydantic-settings v2 safely evaluates mutable list literals directly
-    allowed_origins: list[str] = ["http://localhost:3000"]
-    allowed_methods: list[str] = ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
-    allowed_headers: list[str] = ["Authorization", "Content-Type"]
-    allow_credentials: bool = True
-
-
-settings = Settings()
+    data_dir: Path = Path(".data")
+    log_level: str = "INFO"
+    allowed_origins: list[str] = ["http://localhost:5173"]  # not yet in the real class; a later card adds it
 ```
+
+Build `Settings()` in `create_app()` or a dependency, not at module import (no module-level
+mutable state except settings, per AGENTS.md).
 
 ---
 
@@ -166,23 +154,24 @@ class UserListResponse(BaseModel):
 
 ## Dependency Injection
 
+Illustrative only: cards P0-06 (sessions and the database dependency) and P0-07 (login) define the
+real code.
+
 ```python
-# app/dependencies.py
-from typing import Annotated, AsyncGenerator
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+# apps/api/src/threadhaven_api/dependencies.py
+from collections.abc import AsyncGenerator
+from typing import Annotated
+
+from fastapi import Cookie, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
-from app.database import AsyncSessionLocal
-from app.models.user import User
+from threadhaven_db.models import AuthSession
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/users/token")
+SESSION_COOKIE = "threadhaven_session"
 
 
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    async with AsyncSessionLocal() as session:
+async def get_db(request: Request) -> AsyncGenerator[AsyncSession]:
+    async with request.app.state.sessionmaker() as session:
         try:
             yield session
         except Exception:
@@ -190,41 +179,24 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
 
 
-async def get_current_user(
-    token: Annotated[str, Depends(oauth2_scheme)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> User:
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
-        subject = payload.get("sub")
-        if subject is None:
-            raise credentials_exception
-        user_id = int(subject)
-    except (JWTError, TypeError, ValueError):
-        raise credentials_exception
-
-    user = await db.get(User, user_id)
-    if user is None:
-        raise credentials_exception
-    return user
-
-
-async def get_current_active_user(
-    current_user: Annotated[User, Depends(get_current_user)],
-) -> User:
-    if not current_user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive user")
-    return current_user
-
-
 DbDep = Annotated[AsyncSession, Depends(get_db)]
-CurrentUserDep = Annotated[User, Depends(get_current_user)]
-ActiveUserDep = Annotated[User, Depends(get_current_active_user)]
+
+
+async def get_current_session(
+    db: DbDep,
+    session_id: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+) -> AuthSession:
+    """Resolve the server-side session from the HttpOnly cookie; no JWT."""
+    unauthorized = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+    if session_id is None:
+        raise unauthorized
+    auth_session = await db.get(AuthSession, session_id)
+    if auth_session is None or auth_session.is_expired():
+        raise unauthorized
+    return auth_session
+
+
+SessionDep = Annotated[AuthSession, Depends(get_current_session)]
 ```
 
 ---
@@ -234,11 +206,11 @@ ActiveUserDep = Annotated[User, Depends(get_current_active_user)]
 ```python
 # app/routers/users.py
 from typing import Annotated
-from fastapi import APIRouter, HTTPException, Query, status
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from app.dependencies import ActiveUserDep, DbDep
-from app.schemas.user import UserCreate, UserResponse, UserUpdate, UserListResponse
+from app.dependencies import SESSION_COOKIE, DbDep, SessionDep
+from app.schemas.user import LoginRequest, UserCreate, UserResponse, UserUpdate, UserListResponse
+from app.services.session_service import SessionService
 from app.services.user_service import DuplicateUserError, UserService
 
 router = APIRouter()
@@ -254,14 +226,14 @@ async def create_user(payload: UserCreate, db: DbDep) -> UserResponse:
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: ActiveUserDep) -> UserResponse:
-    return current_user
+async def get_me(auth_session: SessionDep) -> UserResponse:
+    return auth_session.user
 
 
 @router.get("/", response_model=UserListResponse)
 async def list_users(
     db: DbDep,
-    current_user: ActiveUserDep,
+    _: SessionDep,
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> UserListResponse:
@@ -275,10 +247,8 @@ async def update_user(
     user_id: int,
     payload: UserUpdate,
     db: DbDep,
-    current_user: ActiveUserDep,
+    _: SessionDep,
 ) -> UserResponse:
-    if current_user.id != user_id:
-        raise HTTPException(status_code=403, detail="Not authorized")
     service = UserService(db)
     try:
         user = await service.update(user_id, payload)
@@ -289,20 +259,17 @@ async def update_user(
     return user
 
 
-@router.post("/token")
-async def login(
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
-    db: DbDep,
-) -> dict[str, str]:
-    service = UserService(db)
-    token = await service.authenticate(form_data.username, form_data.password)
-    if token is None:
+@router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
+async def login(payload: LoginRequest, response: Response, db: DbDep) -> None:
+    """Rate-limited. Sets an opaque server-side session id in an HttpOnly cookie."""
+    user = await UserService(db).authenticate(payload.email, payload.password)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
+            detail="Incorrect email or password",
         )
-    return {"access_token": token, "token_type": "bearer"}
+    session_id = await SessionService(db).create(user)
+    response.set_cookie(SESSION_COOKIE, session_id, httponly=True, samesite="lax", secure=True)
 ```
 
 ---
@@ -311,19 +278,16 @@ async def login(
 
 ```python
 # app/services/user_service.py
-from datetime import datetime, timedelta, timezone
-
-from jose import jwt
-from passlib.context import CryptContext
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.models.user import User
 from app.schemas.user import UserCreate, UserUpdate
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+password_hasher = PasswordHasher()  # argon2id; stateless, safe to share
 
 
 class DuplicateUserError(Exception):
@@ -342,7 +306,7 @@ class UserService:
         user = User(
             email=payload.email,
             username=payload.username,
-            hashed_password=pwd_context.hash(payload.password),
+            hashed_password=password_hasher.hash(payload.password),
         )
         self.db.add(user)
         try:
@@ -377,18 +341,16 @@ class UserService:
         await self.db.refresh(user)
         return user
 
-    async def authenticate(self, email: str, password: str) -> str | None:
+    async def authenticate(self, email: str, password: str) -> User | None:
+        """Verify the password; the caller then creates a server-side session."""
         user = await self.get_by_email(email)
-        if user is None or not pwd_context.verify(password, user.hashed_password):
+        if user is None:
             return None
-        expire = datetime.now(timezone.utc) + timedelta(
-            minutes=settings.access_token_expire_minutes
-        )
-        return jwt.encode(
-            {"sub": str(user.id), "exp": expire},
-            settings.secret_key,
-            algorithm=settings.algorithm,
-        )
+        try:
+            password_hasher.verify(user.hashed_password, password)
+        except VerifyMismatchError:
+            return None
+        return user
 ```
 
 > **Note on Database Design:** Application-level unique handling requires an underlying unique database index (e.g., `unique=True` on your SQLAlchemy mapping attributes). Without underlying constraints, application layer error-catching cannot safely prevent concurrent race conditions.
@@ -439,14 +401,15 @@ async def client(db_session: AsyncSession):
     app.dependency_overrides[get_db] = override_get_db
 
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        # https so the Secure session cookie is sent back on later requests
+        transport=ASGITransport(app=app), base_url="https://test"
     ) as ac:
         yield ac
 
 
 @pytest_asyncio.fixture
 async def registered_user(client: AsyncClient) -> dict:
-    resp = await client.post("/users/", json={
+    resp = await client.post("/api/v1/users/", json={
         "email": "test@example.com",
         "username": "testuser",
         "password": "securepass1",
@@ -457,19 +420,13 @@ async def registered_user(client: AsyncClient) -> dict:
 
 
 @pytest_asyncio.fixture
-async def auth_token(client: AsyncClient, registered_user: dict) -> str:
-    resp = await client.post("/users/token", data={
-        "username": "test@example.com",
+async def auth_client(client: AsyncClient, registered_user: dict) -> AsyncClient:
+    resp = await client.post("/api/v1/users/login", json={
+        "email": "test@example.com",
         "password": "securepass1",
     })
-    assert resp.status_code == 200
-    return resp.json()["access_token"]
-
-
-@pytest_asyncio.fixture
-async def auth_client(client: AsyncClient, auth_token: str) -> AsyncClient:
-    client.headers.update({"Authorization": f"Bearer {auth_token}"})
-    return client
+    assert resp.status_code == 204
+    return client  # the client's cookie jar now holds the session cookie
 ```
 
 ---
@@ -480,7 +437,7 @@ async def auth_client(client: AsyncClient, auth_token: str) -> AsyncClient:
 # Bad: business logic inside route handlers.
 @router.post("/users/")
 async def create_user(payload: UserCreate, db: DbDep):
-    hashed = bcrypt.hash(payload.password)
+    hashed = password_hasher.hash(payload.password)
     user = User(email=payload.email, hashed_password=hashed)
     db.add(user)
     await db.commit()
@@ -514,6 +471,6 @@ async def list_items(db: AsyncSession = Depends(get_db)):
 - Always declare a typed `response_model` to prevent accidental PII/data leaks and output clean OpenAPI schemas.
 - Consolidate standard middleware dependency injections via type-aliasing: `DbDep = Annotated[AsyncSession, Depends(get_db)]`.
 - Wrap database mutation boundaries gracefully within transactions inside your service layer, catching structural database errors directly.
-- Parse JWT parameters defensively, expecting potential string/integer cast mismatches from modern payload variations.
+- Keep the session id opaque and server-side; the cookie is HttpOnly, `SameSite=Lax` or stricter, and carries nothing else.
 - Enforce deterministic sorting (e.g., `.order_by(Model.id)`) on all offset/limit paginated endpoints to avoid data skips.
 - Isolate authorization checks from core authentication dependencies to provide precise REST status signals (`401` vs `403`).
