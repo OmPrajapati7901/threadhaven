@@ -38,7 +38,8 @@ _Two or three sentences: why this exists and which plan section it implements
 
 ## Read first
 
-_At most five files, most important first. Include the plan section if needed._
+_At most five files, most important first. Include the plan section if needed. Cite the design
+guide by section (`docs/guides/extensible-software.md` §3.6), never the whole guide._
 
 - `AGENTS.md`
 - _path_
