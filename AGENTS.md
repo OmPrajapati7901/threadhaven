@@ -28,7 +28,10 @@ contracts and on interfaces in core. Packages never import apps. TS apps import 
 - Never edit existing lint/format configs to make checks pass (a hook blocks it in Claude Code and OpenCode).
 - No new dependencies unless the card names them. No agent or LLM frameworks (LangChain, LangGraph, LiteLLM) unless an ADR approves one.
 - Python 3.14 (ADR-0003; UUIDv7 via stdlib `uuid.uuid7()`), full type hints, `X | None`, pyright strict in contracts/core/db, ruff for lint + format. Pydantic v2 for every boundary model.
-- Files <= 300 lines, functions <= 50 lines. Logging via structlog; never print; never log secrets.
+- Files <= 300 lines, functions <= 50 lines (`just check` measures files and Python functions;
+  reviewers check TypeScript functions). Logging via structlog; never print; never log secrets.
+- No coverage percentage gate: the card's locked tests pass and every new branch and error path
+  has its own test.
 - Async for I/O. No module-level mutable state except settings.
 - Run state changes only through `check_transition()`; tool calls only through `policy.decide()`.
 - UI: add components with the shadcn CLI into packages/ts/ui; no other UI kit, no hand-rolled primitives.
@@ -49,8 +52,10 @@ Load the one that matches the task: `contract-first`, `fastapi-patterns`, `pytho
 ## Reviewers
 Each reviewer is defined once in `.agents/agents/<name>.md`; `just sync-agents` writes the copies
 in `.claude/agents/` (Claude Code), `.opencode/agents/` (OpenCode subagents, read-only except
-tdd-guide and build-error-resolver) and `.codex/agents/` (Codex roles, read-only sandbox). Never
-edit a copy; `just check` fails when one drifts.
+tdd-guide and build-error-resolver) and `.codex/agents/` (Codex roles). Never edit a copy;
+`just check` fails when one drifts. Codex roles inherit the parent session's sandbox (Codex ignores
+their `sandbox_mode` line), so a role is read-only only when you start Codex with
+`--sandbox read-only`; their instructions alone do not stop edits.
 Start OpenCode with `scripts/opencode.sh` so skills load once.
 
 ## Card log (`docs/cards/LOG.md`, one row per attempt)

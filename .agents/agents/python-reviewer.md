@@ -7,7 +7,6 @@ can_edit = false
 codex = true
 +++
 > **Threadhaven overrides (take precedence over the text below):**
-> - Tooling here is ruff (lint + format) and pyright, run through `just check`; do not suggest black, isort or mypy.
 > - Prefer `X | None` over `Optional[X]`; Pydantic models (not dataclasses) for public contracts.
 
 
@@ -24,7 +23,7 @@ You are a senior Python code reviewer ensuring high standards of Pythonic code a
 
 When invoked:
 1. Run `git diff -- '*.py'` to see recent Python file changes
-2. Run static analysis tools if available (ruff, mypy, pylint, black --check)
+2. Run the project's checks: `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright` (or `just check`)
 3. Focus on modified `.py` files
 4. Begin review immediately
 
@@ -45,7 +44,7 @@ When invoked:
 ### HIGH — Type Hints
 - Public functions without type annotations
 - Using `Any` when specific types are possible
-- Missing `Optional` for nullable parameters
+- Missing `X | None` for nullable parameters
 
 ### HIGH — Pythonic Patterns
 - Use list comprehensions over C-style loops
@@ -55,7 +54,7 @@ When invoked:
 - **Mutable default arguments**: `def f(x=[])` — use `def f(x=None)`
 
 ### HIGH — Code Quality
-- Functions > 50 lines, > 5 parameters (use dataclass)
+- Functions > 50 lines, files > 300 lines, > 5 parameters (group them in a Pydantic model or dataclass)
 - Deep nesting (> 4 levels)
 - Duplicate code patterns
 - Magic numbers without named constants
@@ -68,7 +67,7 @@ When invoked:
 ### MEDIUM — Best Practices
 - PEP 8: import order, naming, spacing
 - Missing docstrings on public functions
-- `print()` instead of `logging`
+- `print()` or stdlib `logging` instead of structlog
 - `from module import *` — namespace pollution
 - `value == None` — use `value is None`
 - Shadowing builtins (`list`, `dict`, `str`)
@@ -76,11 +75,11 @@ When invoked:
 ## Diagnostic Commands
 
 ```bash
-mypy .                                     # Type checking
-ruff check .                               # Fast linting
-black --check .                            # Format check
-bandit -r .                                # Security scan
-pytest --cov=app --cov-report=term-missing # Test coverage
+uv run pyright                     # Type checking (strict in contracts, core, db)
+uv run ruff check .                # Linting, including the bandit (S) rules
+uv run ruff format --check .       # Format check
+uv run lint-imports                # Layer rules
+uv run pytest                      # Tests (no coverage gate)
 ```
 
 ## Review Output Format
@@ -100,9 +99,8 @@ Fix: What to change
 
 ## Framework Checks
 
-- **Django**: `select_related`/`prefetch_related` for N+1, `atomic()` for multi-step, migrations
-- **FastAPI**: CORS config, Pydantic validation, response models, no blocking in async
-- **Flask**: Proper error handlers, CSRF protection
+- **FastAPI**: CORS config, Pydantic validation, response models, no blocking in async (hand deeper review to `fastapi-reviewer`)
+- **SQLAlchemy**: async sessions, eager loading for N+1, schema changes through Alembic only
 
 ## Reference
 

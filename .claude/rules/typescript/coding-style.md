@@ -158,42 +158,30 @@ function getErrorMessage(error: unknown): string {
   return 'Unexpected error'
 }
 
-const logger = {
-  error: (message: string, error: unknown) => {
-    // Replace with your production logger (for example, pino or winston).
-  }
-}
-
 async function loadUser(userId: string): Promise<User> {
   try {
-    const result = await riskyOperation(userId)
-    return result
+    return await riskyOperation(userId)
   } catch (error: unknown) {
-    logger.error('Operation failed', error)
-    throw new Error(getErrorMessage(error))
+    // Keep the original error as the cause; the UI shows the message
+    throw new Error(getErrorMessage(error), { cause: error })
   }
 }
 ```
 
 ## Input Validation
 
-Use Zod for schema-based validation and infer types from the schema:
+API request and response types come from the generated client (`@hey-api/openapi-ts`, `just gen`);
+the backend validates every request with Pydantic. Never hand-write a type that the contract already
+defines. For other untrusted input (URL params, `localStorage`), narrow `unknown` with a type guard.
+A schema library such as Zod is a new dependency and needs a card that names it.
 
 ```typescript
-import { z } from 'zod'
-
-const userSchema = z.object({
-  email: z.string().email(),
-  age: z.number().int().min(0).max(150)
-})
-
-type UserInput = z.infer<typeof userSchema>
-
-const validated: UserInput = userSchema.parse(input)
+function isTheme(value: unknown): value is 'light' | 'dark' {
+  return value === 'light' || value === 'dark'
+}
 ```
 
 ## Console.log
 
 - No `console.log` statements in production code
-- Use proper logging libraries instead
-- See hooks for automatic detection
+- The web app has no logger: surface failures in the UI (error boundaries, toasts) instead

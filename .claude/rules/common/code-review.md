@@ -1,6 +1,7 @@
 
 > **Threadhaven overrides (take precedence over the text below):**
-> - AGENTS.md is stricter: files <= 300 lines, functions <= 50 lines. Use the reviewer agents in `.claude/agents/`.
+> - Size limits come from AGENTS.md: files <= 300 lines, functions <= 50 lines. Use the reviewer agents in `.claude/agents/`.
+> - The Architect also checks the playbook list on `git diff main`: only the card's files changed, no test weakened or skipped, no new dependency, layer rules hold.
 
 # Code Review Standards
 
@@ -31,14 +32,13 @@ Before requesting review, ensure:
 Before marking code complete:
 
 - [ ] Code is readable and well-named
-- [ ] Functions are focused (<50 lines)
-- [ ] Source files are cohesive (under the 800-line soft maintainability ceiling, or include a reason for a deliberate exception)
+- [ ] Functions are focused (<= 50 lines)
+- [ ] Source files are cohesive (<= 300 lines; generated code is exempt)
 - [ ] No deep nesting (>4 levels)
 - [ ] Errors are handled explicitly
 - [ ] No hardcoded secrets or credentials
-- [ ] No console.log or debug statements
-- [ ] Tests exist for new functionality
-- [ ] Test coverage meets 80% minimum
+- [ ] No console.log, print or debug statements (Python logs through structlog)
+- [ ] Tests exist for new functionality, including every new branch and error path
 
 ## Security Review Triggers
 
@@ -58,7 +58,7 @@ Before marking code complete:
 |-------|---------|--------|
 | CRITICAL | Security vulnerability or data loss risk | **BLOCK** - Must fix before merge |
 | HIGH | Bug or significant quality issue | **WARN** - Should fix before merge |
-| MEDIUM | Maintainability concern, including an unexplained source file over the soft 800-line ceiling | **INFO** - Consider fixing |
+| MEDIUM | Maintainability concern | **INFO** - Consider fixing |
 | LOW | Style or minor suggestion | **NOTE** - Optional |
 
 ## Agent Usage
@@ -69,10 +69,10 @@ Use these agents for code review:
 |-------|---------|
 | **code-reviewer** | General code quality, patterns, best practices |
 | **security-reviewer** | Security vulnerabilities, OWASP Top 10 |
-| **typescript-reviewer** | TypeScript/JavaScript specific issues |
+| **typescript-reviewer** | TypeScript specific issues |
+| **react-reviewer** | React components and hooks |
 | **python-reviewer** | Python specific issues |
-| **go-reviewer** | Go specific issues |
-| **rust-reviewer** | Rust specific issues |
+| **fastapi-reviewer** | FastAPI routers, dependencies and schemas |
 
 ## Review Workflow
 
@@ -80,9 +80,8 @@ Use these agents for code review:
 1. Run git diff to understand changes
 2. Check security checklist first
 3. Review code quality checklist
-4. Run relevant tests
-5. Verify coverage >= 80%
-6. Use appropriate agent for detailed review
+4. Run `just check`
+5. Use appropriate agent for detailed review
 ```
 
 ## Common Issues to Catch
@@ -99,7 +98,7 @@ Use these agents for code review:
 ### Code Quality
 
 - Large functions (>50 lines) - split into smaller
-- Large files (>800 lines) - extract modules
+- Large files (>300 lines) - extract modules
 - Deep nesting (>4 levels) - use early returns
 - Missing error handling - handle explicitly
 - Mutation patterns - prefer immutable operations
@@ -125,4 +124,4 @@ This rule works with:
 - [testing.md](testing.md) - Test coverage requirements
 - [security.md](security.md) - Security checklist
 - [git-workflow.md](git-workflow.md) - Commit standards
-- [agents.md](agents.md) - Agent delegation
+- `AGENTS.md` "Reviewers" - where the reviewer agents are defined

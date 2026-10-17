@@ -8,9 +8,6 @@ paths:
   - "**/use-*.tsx"
 ---
 
-> **Threadhaven overrides (take precedence over the text below):**
-> - Linting is Biome (its React hook rules), not eslint-plugin-react-hooks.
-
 # React Hooks
 
 > This file covers **React hooks** (`useState`, `useEffect`, `useMemo`, `useCallback`, custom hooks) — NOT the Claude Code `hooks/` runtime system. Naming matches the per-language convention `rules/<lang>/hooks.md` used across this repo.
@@ -19,7 +16,7 @@ paths:
 
 ## Rules of Hooks
 
-Enforce `eslint-plugin-react-hooks` with `react-hooks/rules-of-hooks` set to error.
+Biome enforces these: `useHookAtTopLevel` is set to error in `biome.json`.
 
 1. Hooks only at the top level of a function component or another hook
 2. Never in loops, conditionals, nested functions, or after early returns
@@ -66,7 +63,7 @@ const fullName = `${first} ${last}`;
 ## Dependency Arrays
 
 - Always include every reactive value referenced inside the effect/callback
-- Enable `react-hooks/exhaustive-deps` lint rule — never silence it without a comment explaining why
+- Biome's `useExhaustiveDependencies` checks this — never silence it without a comment explaining why
 - If the dep array grows unwieldy, the effect is doing too much — split it
 - Stable identity for functions passed in deps: wrap in `useCallback` only when the function is itself a dependency of another hook or passed to a memoized child
 
@@ -177,15 +174,6 @@ Async handlers and intervals capture the values from the render where they were 
 
 ## Lint Configuration
 
-Required rules:
-
-```json
-{
-  "rules": {
-    "react-hooks/rules-of-hooks": "error",
-    "react-hooks/exhaustive-deps": "warn"
-  }
-}
-```
-
-Treat `exhaustive-deps` warnings as errors in CI for new code.
+Biome runs in `just check` (`pnpm biome ci .`) with the React domain's recommended rules, which
+include `useExhaustiveDependencies`, and `useHookAtTopLevel` raised to error. Do not add ESLint or
+edit `biome.json` (the config-protection hook blocks it).

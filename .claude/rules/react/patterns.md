@@ -8,8 +8,9 @@ paths:
   - "**/pages/**/*.tsx"
 ---
 
-> **Threadhaven overrides (take precedence over the text below):**
-> - Vite SPA: skip the Server/Client Component section.
+> The web app is a Vite + React 19 SPA with TanStack Router and Query and shadcn/ui; there are no
+> Server Components or Server Actions. It never calls a model or tool; it renders backend state and
+> sends input through `@threadhaven/api-client`.
 
 # React Patterns
 
@@ -39,35 +40,11 @@ export function UserCard({ user, onSelect }: { user: User; onSelect: (id: string
 1. Used by one component → `useState` inside it
 2. Used by parent + a few children → lift to nearest common ancestor, pass via props
 3. Used across distant branches → React Context **for low-frequency reads only** (theme, auth, locale)
-4. High-frequency updates shared across the tree → external store (Zustand, Jotai, Redux Toolkit)
-5. Server-derived data → server-state library (TanStack Query, SWR, RSC fetch) — not application state
+4. High-frequency updates shared across the tree → an external store, which is a new dependency and
+   needs an ADR first
+5. Server-derived data → TanStack Query over the generated client — not application state
 
 Context misused for frequently changing values causes every consumer to re-render on every update.
-
-## Server / Client Component Boundary (RSC, Next.js App Router)
-
-- Server Components are the default — they run on the server, do not ship to the client, and can `await` directly
-- Client Components opt in with `"use client"` at the top of the file
-- Data flows down: a Server Component can render a Client Component and pass serializable props
-- A Client Component cannot import a Server Component, but it can receive one via `children` or named slots
-
-```tsx
-// Server (default)
-export default async function Page() {
-  const user = await fetchUser();
-  return <UserClient user={user} />;
-}
-
-// Client
-"use client";
-export function UserClient({ user }: { user: User }) {
-  const [tab, setTab] = useState("profile");
-  return <Tabs value={tab} onChange={setTab}>{user.name}</Tabs>;
-}
-```
-
-- Never import `"server-only"` packages (DB clients, secrets) from a Client Component file — wrap them in a Server Component or Server Action
-- Mark sensitive modules with `import "server-only"` so the bundler errors if a client file imports them
 
 ## Suspense + Error Boundaries
 
@@ -89,18 +66,16 @@ Every Suspense boundary needs an Error Boundary above it. The pair handles both 
 
 ### Uncontrolled (React 19 + form actions)
 
-Prefer uncontrolled inputs with form actions when the form has a clear submit step. The browser owns the value; React reads it via `FormData` on submit.
+Prefer uncontrolled inputs with form actions when the form has a clear submit step. The browser owns the value; React reads it via `FormData` on submit. The action is a client function that calls the generated API client (there are no Server Actions here).
 
 ```tsx
-async function action(formData: FormData) {
-  "use server";
-  await saveUser({ name: String(formData.get("name")) });
-}
-
-export function UserForm() {
+export function TitleForm({ onSave }: { onSave: (title: string) => Promise<void> }) {
+  async function action(formData: FormData) {
+    await onSave(String(formData.get("title")));
+  }
   return (
     <form action={action}>
-      <input name="name" required />
+      <input name="title" required />
       <button type="submit">Save</button>
     </form>
   );
@@ -118,22 +93,18 @@ return <input value={email} onChange={(e) => setEmail(e.target.value)} />;
 
 ### Form Libraries
 
-For complex forms (multi-step, dynamic field arrays, cross-field validation), use a library:
-
-- React Hook Form — minimal re-renders, uncontrolled-first
-- TanStack Form — typed, framework-agnostic
-- Final Form — when subscription-based re-renders matter
+No form library is a dependency. Complex forms (multi-step, dynamic field arrays, cross-field
+validation) need a card that names one; until then use controlled or uncontrolled inputs.
 
 ## Data Fetching
 
 | Strategy | When |
 |---|---|
-| RSC fetch (`await` in Server Component) | Per-request data in Next.js App Router, no client-side cache needed |
-| TanStack Query | Client-side cache, mutations, optimistic updates, polling |
-| SWR | Lightweight cache + revalidation, simpler than TanStack Query |
-| `fetch` in `useEffect` | Avoid — race conditions, no cache, no retry. Only acceptable for one-off fire-and-forget |
+| TanStack Query over `@threadhaven/api-client` | All request/response data: cache, mutations, optimistic updates |
+| SSE stream (plan section 8) | Run timelines and other live events; resume with the last event id |
+| `fetch` in `useEffect` | Avoid — race conditions, no cache, no retry |
 
-Never fetch in a `useEffect` when a real cache library is available — they handle deduping, cache invalidation, error retry, and Suspense integration.
+Never fetch in a `useEffect` and never call `fetch` directly; go through the generated client.
 
 ## Lists and Keys
 
@@ -181,12 +152,6 @@ Older codebases on React 18 still need `forwardRef`.
 
 ## Out of Scope (Pointer Sections)
 
-### Next.js (App Router)
-
-- Server Actions, Route Handlers, Middleware, Parallel/Intercepted Routes, streaming Metadata
-- Treated as a separate framework concern — when adding deep Next-specific patterns, propose a dedicated `rules/nextjs/` track
-- For now follow Next.js official docs for App Router specifics
-
 ### React Native
 
 - Platform-specific imports (`Platform.OS`, `.ios.tsx` / `.android.tsx`), `StyleSheet`, navigation libraries (React Navigation, Expo Router)
@@ -195,4 +160,4 @@ Older codebases on React 18 still need `forwardRef`.
 
 ## Skill Reference
 
-For React-specific deep dives see `skills/react-patterns/SKILL.md`. For cross-framework frontend concerns see `skills/frontend-patterns/SKILL.md`. For accessibility see `skills/accessibility/SKILL.md`.
+For React-specific deep dives see `skills/react-patterns/SKILL.md`. For build and dev-server concerns see `skills/vite-patterns/SKILL.md`. For accessibility see `skills/frontend-a11y/SKILL.md`.

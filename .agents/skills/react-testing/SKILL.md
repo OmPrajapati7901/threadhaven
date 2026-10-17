@@ -1,7 +1,11 @@
 ---
 name: react-testing
-description: React component testing with React Testing Library, Vitest/Jest, MSW for network mocking, accessibility assertions with axe, and the decision boundary between component tests and Playwright/Cypress end-to-end runs. Use when writing or fixing tests for React components, hooks, or pages.
+description: React component testing with React Testing Library, Vitest, MSW for network mocking, accessibility assertions with axe, and the decision boundary between component tests and Playwright end-to-end runs. Use when writing or fixing tests for React components, hooks, or pages.
 ---
+
+> **Threadhaven overrides (take precedence over the text below):**
+> - Installed today: Vitest, jsdom and React Testing Library (`react`, `dom`, `jest-dom`). `@testing-library/user-event`, MSW and `vitest-axe` are not dependencies yet: use them only once a card names them.
+> - Run with `just test web`; mock the model with the scripted fake adapter, never a real provider.
 
 # React Testing
 
@@ -12,7 +16,7 @@ Comprehensive React testing patterns for behavior-focused component tests, custo
 - Writing tests for React components, custom hooks, or pages
 - Adding test coverage to legacy untested components
 - Migrating from Enzyme or class-component-era patterns to React Testing Library
-- Setting up Vitest or Jest for a new React project
+- Setting up Vitest for a new package
 - Mocking HTTP requests in tests
 - Asserting accessibility violations
 - Deciding which tests belong in RTL vs Playwright Component Testing vs full E2E
@@ -35,14 +39,13 @@ A test should NOT:
 
 ## Library Choice
 
-| Runner | When | Note |
-|---|---|---|
-| **Vitest** | Vite, Remix, modern setups | Faster, native ESM, Jest-compatible API |
-| **Jest** | Next.js, CRA, established repos | Default for many React projects |
-| **Playwright Component Testing** | Real browser engine needed | Use when JSDOM lacks the required feature |
-| **Cypress Component Testing** | Real browser, Cypress already in use | Alternative to Playwright CT |
+| Runner | When |
+|---|---|
+| **Vitest + RTL** | Components, hooks and forms in jsdom (the default here) |
+| **Playwright** | Full user flows and anything jsdom lacks, against the app with the fake model adapter |
 
-Pick one. Do not run RTL + Vitest AND Playwright CT in the same repo unless you have a clear lane separation.
+- A hook, a presentational component, a form with logic -> RTL
+- A full user flow, real layout or browser APIs not in jsdom -> Playwright E2E
 
 ## Query Priority
 
@@ -225,7 +228,7 @@ test("useUser fetches user data", async () => {
 ## Accessibility Assertions
 
 ```tsx
-import { axe, toHaveNoViolations } from "jest-axe"; // or vitest-axe
+import { axe } from "vitest-axe"; // not installed yet: needs a card
 expect.extend(toHaveNoViolations);
 
 test("UserCard has no a11y violations", async () => {
@@ -242,7 +245,7 @@ Run axe in component tests for every interactive component. Catches:
 - Missing alt text on images
 - Heading order violations
 
-Cross-link: [skills/accessibility/SKILL.md](../accessibility/SKILL.md) for the broader a11y testing playbook.
+Cross-link: [skills/frontend-a11y/SKILL.md](../frontend-a11y/SKILL.md) for the broader a11y playbook.
 
 ## When NOT to Use Snapshot Tests
 
@@ -255,13 +258,13 @@ Snapshots of rendered output:
 Acceptable snapshot uses:
 
 - Pure data serialization functions (`formatInvoice(invoice)` -> stable string)
-- Generated config files (e.g., webpack config output)
+- Generated config files
 
-For visual regression on components, use Playwright/Cypress screenshots or Percy/Chromatic — actual visual diffs, not DOM strings.
+For visual regression on components, use Playwright screenshots — actual visual diffs, not DOM strings.
 
-## When to Reach for Playwright / Cypress
+## When to Reach for Playwright
 
-JSDOM (used by Vitest/Jest) cannot:
+JSDOM (used by Vitest) cannot:
 
 - Render real layout (flexbox, grid, viewport queries)
 - Run native browser animation, CSS transitions
@@ -269,47 +272,24 @@ JSDOM (used by Vitest/Jest) cannot:
 - Handle iframes, popups, downloads, cross-origin flows
 - Run real network in a controlled environment with full DevTools support
 
-For any of those, use Playwright Component Testing (component test in real browser) or full E2E. See [e2e-testing skill](../e2e-testing/SKILL.md).
+For any of those, use a Playwright E2E test. See [e2e-testing skill](../e2e-testing/SKILL.md).
 
 Decision boundary:
 
 - A hook, a presentational component, a form with logic -> RTL
-- A component whose layout matters or that uses browser APIs not in JSDOM -> Playwright CT
-- A full user flow across multiple pages -> Playwright/Cypress E2E
+- A component whose layout matters, a browser API not in JSDOM, or a full user flow -> Playwright E2E
 
-## Coverage Targets
+## Coverage
 
-| Layer | Target |
-|---|---|
-| Pure utilities | >=90% |
-| Custom hooks | >=85% |
-| Presentational components | >=80% — behavior, not lines |
-| Container components | >=70% — golden paths + error states |
-| Pages | E2E covered separately; smoke test minimum |
-
-Configure via `vitest.config.ts` / `jest.config.js`:
-
-```ts
-// vitest.config.ts
-test: {
-  coverage: {
-    provider: "v8",
-    reporter: ["text", "html", "lcov"],
-    thresholds: {
-      lines: 80,
-      functions: 80,
-      branches: 70,
-      statements: 80,
-    },
-  },
-}
-```
+No percentage gate. Every component gets a test for its golden path plus its error and empty
+states; every route gets at least a smoke test. `@vitest/coverage-v8` is not installed, so a
+coverage report needs a card that adds it.
 
 ## Anti-Patterns
 
 - `container.querySelector("...")` — bypasses accessibility queries, lets tests pass when real users would fail
 - Asserting on number of renders — implementation detail
-- `jest.mock("react", ...)` — never mock React. Refactor the component instead
+- `vi.mock("react", ...)` — never mock React. Refactor the component instead
 - Mocking child components by default — tests the integration, not isolation. Mock only when the child has heavy side effects
 - Ignoring `act()` warnings — they signal real bugs (state update after unmount, missing async wrapping)
 - Sharing mutable state across tests — flakes when test order changes
@@ -336,27 +316,18 @@ For new components:
 ## Test Commands
 
 ```bash
-# Vitest
-vitest                            # watch
-vitest run                        # one-shot
-vitest run --coverage             # with coverage
-vitest run path/to/file.test.tsx  # single file
-
-# Jest
-jest --watch
-jest --coverage
-jest path/to/file.test.tsx
-
-# CI mode
-CI=true vitest run --coverage
+just test web                                   # one-shot, the web package
+pnpm --filter @threadhaven/web exec vitest      # watch mode
+pnpm --filter @threadhaven/web exec vitest run src/components/UserCard.test.tsx  # single file
+pnpm turbo run test                             # every TS package
 ```
 
 ## Related
 
-- Rules: [rules/react/testing.md](../../rules/react/testing.md)
-- Skills: [react-patterns](../react-patterns/SKILL.md), [accessibility](../accessibility/SKILL.md), [e2e-testing](../e2e-testing/SKILL.md), [tdd-workflow](../tdd-workflow/SKILL.md)
+- Rules: `.claude/rules/react/testing.md`
+- Skills: [react-patterns](../react-patterns/SKILL.md), [frontend-a11y](../frontend-a11y/SKILL.md), [e2e-testing](../e2e-testing/SKILL.md)
 - Agents: `react-reviewer` (reviews test quality during code review), `tdd-guide` (enforces TDD process)
-- Commands: `/react-test`, `/react-review`
+- Commands: `/test-coverage`, `/react-review`
 
 ## Examples
 

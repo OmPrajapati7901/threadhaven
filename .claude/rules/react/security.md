@@ -22,13 +22,12 @@ CRITICAL. The prop name is deliberately scary — treat every usage as a code re
 // 1. Render as text
 <div>{userBio}</div>
 
-// 2. Render parsed markdown via a library that sanitizes
-<ReactMarkdown>{userBio}</ReactMarkdown>
-
-// 3. If raw HTML is required, sanitize first with DOMPurify
-import DOMPurify from "isomorphic-dompurify";
-<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(userBio) }} />
+// 2. Render markdown through a renderer that does not pass raw HTML through
+//    (adding one is a new dependency: a card must name it)
 ```
+
+Model output and fetched content are untrusted. Never render them as raw HTML, and never auto-load
+remote images from them.
 
 Audit checklist for every `dangerouslySetInnerHTML` call:
 
@@ -73,48 +72,16 @@ React warns about `javascript:` URLs in `href` in development mode, but does not
 
 Modern browsers default to `noopener` when `target="_blank"`, but do not rely on browser defaults — be explicit.
 
-## Server Action Input Validation
+## API Input Validation
 
-Server Actions (`"use server"`) run with the same trust level as a public API endpoint. Validate every input.
-
-```tsx
-"use server";
-import { z } from "zod";
-
-const Input = z.object({
-  email: z.string().email(),
-  age: z.number().int().min(0).max(120),
-});
-
-export async function updateUser(_state: unknown, formData: FormData) {
-  const parsed = Input.safeParse({
-    email: formData.get("email"),
-    age: Number(formData.get("age")),
-  });
-  if (!parsed.success) return { error: parsed.error.flatten() };
-  // ...
-}
-```
-
-- Authenticate inside the action — do not trust the client-side route gate
-- Authorize: confirm the current user has permission for the specific record they are mutating
-- Rate limit sensitive actions
+There are no Server Actions: the backend validates every request with Pydantic contracts. The client
+still treats API responses as typed data from the generated client, never as HTML or code.
 
 ## Secret Exposure via Env Vars
 
-Prefixed env vars are bundled into the client. Treat them as public.
-
-| Framework | Public prefix | Private |
-|---|---|---|
-| Next.js | `NEXT_PUBLIC_*` | All others |
-| Vite | `VITE_*` | `.env` server-side only |
-| Create React App | `REACT_APP_*`, plus `NODE_ENV` and `PUBLIC_URL` | All others (anything without the `REACT_APP_` prefix is server-side only) |
-| Remix | `process.env` access in `loader`/`action` only | Same |
-
-```ts
-// CRITICAL: secret leaked to client bundle
-const apiKey = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;
-```
+Vite bundles every `VITE_*` variable into the client. Treat them as public. The web app holds no
+secrets at all: provider keys stay in the backend vault, and the browser authenticates with the
+session cookie.
 
 Audit on every PR that touches env vars: would this string in the public bundle be a problem?
 
@@ -139,7 +106,6 @@ frame-ancestors 'none';
 ```
 
 - Avoid `unsafe-inline` and `unsafe-eval` in `script-src`
-- For SSR with inline scripts (Next.js streaming, hydration data), use per-request nonces — both Next.js and Remix support nonce injection
 - `style-src 'unsafe-inline'` is often unavoidable for CSS-in-JS libraries — document the tradeoff
 
 ## Prototype Pollution via Object Spread
@@ -149,30 +115,21 @@ frame-ancestors 'none';
 const update = await req.json();
 setState({ ...state, ...update });    // attacker controls __proto__
 
-// CORRECT: parse with a schema, or guard keys
-const Allowed = z.object({ name: z.string(), email: z.string().email() });
-const parsed = Allowed.parse(await req.json());
-setState({ ...state, ...parsed });
+// CORRECT: copy only known keys from the typed API response
+const { name, email } = await getUser(id);
+setState({ ...state, name, email });
 ```
-
-## SSR Template Injection
-
-When using `renderToString` or `renderToPipeableStream`:
-
-- All values rendered inside JSX are escaped by React — safe
-- Values passed to `dangerouslySetInnerHTML` are NOT escaped — same rules as client
-- Manually constructed HTML wrappers around the React output must be escaped or sanitized — never concatenate user input into the surrounding HTML template
 
 ## Third-Party Components
 
-- Audit `npm audit` before adding any UI library
-- Check that the library does not internally use `dangerouslySetInnerHTML` on its input (e.g., rich text editors)
-- Pin versions, review changelogs before major upgrades
+- UI components come from the shadcn CLI into `packages/ts/ui`; no other UI kit
+- Any other library is a new dependency and needs a card that names it; run `pnpm audit` first
+- Check that a library does not internally use `dangerouslySetInnerHTML` on its input (e.g., rich text editors)
 - Be wary of components that accept HTML strings as props
 
 ## Source Map Exposure in Production
 
-Production builds should ship without source maps, or with sourcemaps uploaded to an error tracker (Sentry) and stripped from the public bundle. Public source maps leak internal logic and file structure.
+Production builds should ship without source maps, or with sourcemaps kept out of the public bundle. Public source maps leak internal logic and file structure.
 
 ## Agent Support
 

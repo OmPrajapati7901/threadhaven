@@ -1,5 +1,5 @@
 ---
-description: Comprehensive React/JSX code review for hook correctness, render performance, server/client component boundaries, accessibility, and React-specific security. Invokes the react-reviewer agent (and typescript-reviewer alongside on TSX/JSX changes).
+description: Comprehensive React/JSX code review for hook correctness, render performance, accessibility, and React-specific security. Invokes the react-reviewer agent (and typescript-reviewer alongside on TSX/JSX changes).
 ---
 
 # React Code Review
@@ -9,9 +9,9 @@ This command invokes the **react-reviewer** agent for React-specific code review
 ## What This Command Does
 
 1. **Identify React Changes**: Find modified `.tsx`/`.jsx` files (and React-containing `.ts`/`.js` files) via `git diff`
-2. **Run Lint**: Execute `eslint` with `eslint-plugin-react-hooks` and `eslint-plugin-jsx-a11y`
-3. **Typecheck**: Run `tsc --noEmit` or the project's canonical typecheck command
-4. **Review React Lanes Only**: Hook rules, RSC boundaries, accessibility, render performance, React-specific security
+2. **Run Lint**: Execute `pnpm biome ci .` (Biome's React hook and a11y rules; there is no ESLint here)
+3. **Typecheck**: Run `pnpm turbo run typecheck`
+4. **Review React Lanes Only**: Hook rules, accessibility, render performance, React-specific security
 5. **Generate Report**: Categorize issues by severity (CRITICAL / HIGH / MEDIUM)
 
 ## When to Use
@@ -23,7 +23,6 @@ Use `/react-review` when:
 - Before merging React code
 - Auditing accessibility on UI components
 - Reviewing a new hook for rules-of-hooks and dependency correctness
-- Auditing a Next.js App Router server/client component boundary
 
 For pure `.ts`/`.js` changes with no React imports, use `/code-review` (general) or invoke `typescript-reviewer` directly.
 
@@ -31,7 +30,7 @@ For pure `.ts`/`.js` changes with no React imports, use `/code-review` (general)
 
 | Tool | Scope |
 |---|---|
-| `react-reviewer` (this command) | Hooks rules, JSX, RSC, a11y, React-specific security, render perf |
+| `react-reviewer` (this command) | Hooks rules, JSX, a11y, React-specific security, render perf |
 | `typescript-reviewer` | Generic TS/JS — `any` abuse, async correctness, Node security |
 | `security-reviewer` | Project-wide security audit |
 | `/code-review` | Generic uncommitted-changes or PR review |
@@ -42,10 +41,9 @@ On a TSX/JSX PR, invoke both `react-reviewer` and `typescript-reviewer`. Finding
 
 ### CRITICAL (Must Fix)
 
-- `dangerouslySetInnerHTML` with unsanitized input
+- `dangerouslySetInnerHTML` on model output, fetched content or user input
 - `href`/`src` with unvalidated user URLs (`javascript:`, `data:`)
-- Server Action without input validation
-- Secret in client bundle (`NEXT_PUBLIC_*`, `VITE_*`, `REACT_APP_*`)
+- Secret in client bundle (any `VITE_*` value; the web app holds no secrets)
 - `localStorage`/`sessionStorage` for session tokens
 - Conditional hook calls (violates Rules of Hooks)
 - Direct state mutation
@@ -53,13 +51,10 @@ On a TSX/JSX PR, invoke both `react-reviewer` and `typescript-reviewer`. Finding
 
 ### HIGH (Should Fix)
 
-- Missing `useEffect`/`useMemo`/`useCallback` deps (disabled `exhaustive-deps` without justification)
+- Missing `useEffect`/`useMemo`/`useCallback` deps (suppressed `useExhaustiveDependencies` without justification)
 - Effect for derived state
 - Effect missing cleanup
 - Stale closures in handlers/intervals
-- Server-only imports in Client Components
-- Sensitive data leaked via props to Client Components
-- Server Actions without auth checks
 - Accessibility violations (missing labels, non-semantic interactive elements, ARIA misuse)
 - `key={index}` in dynamic lists
 - Duplicated state, useEffect chains
@@ -73,29 +68,26 @@ On a TSX/JSX PR, invoke both `react-reviewer` and `typescript-reviewer`. Finding
 - High-frequency value via `useContext`
 - Roll-your-own validation in non-trivial forms
 - Prop drilling beyond 3 levels
-- Component over 200 lines
+- Component over 200 lines (files over 300 fail `just check`)
 - Class components in new code
 
 ## Automated Checks Run
 
 ```bash
-# Lint (required for any meaningful review)
-npx eslint . --ext .tsx,.jsx,.ts,.js
+# Lint and format (Biome: React hook rules, a11y rules)
+pnpm biome ci .
 
-# Typecheck (skip cleanly for JS-only projects)
-npm run typecheck --if-present
-[ -f tsconfig.json ] && tsc --noEmit -p tsconfig.json
+# Typecheck
+pnpm turbo run typecheck
 
-# Targeted a11y rules
-npx eslint . --rule 'jsx-a11y/alt-text: error' \
-              --rule 'jsx-a11y/anchor-is-valid: error' \
-              --rule 'jsx-a11y/click-events-have-key-events: error'
+# Component tests
+pnpm --filter @threadhaven/web test
 
 # Supply-chain
-npm audit
+pnpm audit
 ```
 
-If `eslint-plugin-react-hooks` or `eslint-plugin-jsx-a11y` is not configured, the review will flag the gap as a HIGH config issue and continue.
+Biome is the only linter. Never flag a missing ESLint plugin, and never suggest editing `biome.json`.
 
 ## Example Usage
 
@@ -110,33 +102,29 @@ Agent:
 - src/hooks/useUser.ts (new)
 
 ## Lint Results
-PASS: eslint clean
+PASS: biome clean
 PASS: typecheck clean
 
 ## Issues Found
 
 [CRITICAL] Unsanitized dangerouslySetInnerHTML
 File: src/components/UserCard.tsx:42
-Issue: User-controlled bio rendered as raw HTML.
-Why: XSS via stored script tags in user input.
-Fix: Sanitize with DOMPurify or render as text:
+Issue: Model output rendered as raw HTML.
+Why: XSS via script or tracking markup injected into model output or fetched pages.
+Fix: Render as text (a sanitizer is a new dependency and needs a card):
 ```tsx
-import DOMPurify from "isomorphic-dompurify";
-<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(user.bio) }} />
+<div>{message.text}</div>
 ```
 
 [HIGH] Effect cleanup missing
 File: src/hooks/useUser.ts:18
-Issue: `fetch` call without AbortController; setState on unmounted component possible.
-Fix: Add AbortController and cleanup:
+Issue: Raw `fetch` in an effect; no cancellation, cache or typed response.
+Fix: Use TanStack Query over the generated client, which cancels and caches:
 ```ts
-useEffect(() => {
-  const ac = new AbortController();
-  fetch(`/api/users/${id}`, { signal: ac.signal })
-    .then(r => r.json())
-    .then(setUser);
-  return () => ac.abort();
-}, [id]);
+const { data: user } = useQuery({
+  queryKey: ["user", id],
+  queryFn: ({ signal }) => getUser({ path: { id }, signal }),
+});
 ```
 
 ## Summary
@@ -157,8 +145,8 @@ Recommendation: FAIL: Block merge until CRITICAL issue is fixed
 
 ## Integration with Other Commands
 
-- Run `/react-build` first if the build is broken
-- Run `/react-test` to ensure component tests pass
+- Use the `build-error-resolver` agent first if the build is broken
+- Run `just test web` to ensure component tests pass
 - Run `/react-review` before merging
 - Use `/code-review` for non-React-specific concerns on the same PR
 
@@ -166,5 +154,5 @@ Recommendation: FAIL: Block merge until CRITICAL issue is fixed
 
 - Agent: `agents/react-reviewer.md`
 - Companion agent: `agents/typescript-reviewer.md` (run alongside for TSX/JSX PRs)
-- Skills: `skills/react-patterns/`, `skills/react-testing/`, `skills/accessibility/`
-- Rules: `rules/react/`
+- Skills: `skills/react-patterns/`, `skills/react-testing/`, `skills/frontend-a11y/`
+- Rules: `.claude/rules/react/`

@@ -105,7 +105,7 @@ POST   /api/v1/auth/refresh
 
 # GOOD: Use HTTP status codes semantically
 HTTP/1.1 404 Not Found
-{ "error": { "code": "not_found", "message": "User not found" } }
+(body: the typed error contract from packages/py/contracts)
 
 # BAD: 500 for validation errors
 # GOOD: 400 or 422 with field-level details
@@ -120,61 +120,34 @@ Location: /api/v1/users/abc-123
 
 ### Success Response
 
+Return the resource itself, no envelope:
+
 ```json
 {
-  "data": {
-    "id": "abc-123",
-    "email": "alice@example.com",
-    "name": "Alice",
-    "created_at": "2025-01-15T10:30:00Z"
-  }
+  "id": "0199f3a2-7c41-7d2e-9b1a-3f6c2d8e4a10",
+  "title": "Quarterly research",
+  "created_at": "2026-10-15T10:30:00Z"
 }
 ```
 
 ### Collection Response (with Pagination)
 
+A page is its own contract model (cursor pagination; ids are time-sortable UUIDv7):
+
 ```json
 {
-  "data": [
-    { "id": "abc-123", "name": "Alice" },
-    { "id": "def-456", "name": "Bob" }
+  "items": [
+    { "id": "0199f3a2-7c41-7d2e-9b1a-3f6c2d8e4a10", "title": "Quarterly research" }
   ],
-  "meta": {
-    "total": 142,
-    "page": 1,
-    "per_page": 20,
-    "total_pages": 8
-  },
-  "links": {
-    "self": "/api/v1/users?page=1&per_page=20",
-    "next": "/api/v1/users?page=2&per_page=20",
-    "last": "/api/v1/users?page=8&per_page=20"
-  }
+  "next_cursor": "0199f3a2-7c41-7d2e-9b1a-3f6c2d8e4a10"
 }
 ```
 
 ### Error Response
 
-```json
-{
-  "error": {
-    "code": "validation_error",
-    "message": "Request validation failed",
-    "details": [
-      {
-        "field": "email",
-        "message": "Must be a valid email address",
-        "code": "invalid_format"
-      },
-      {
-        "field": "age",
-        "message": "Must be between 0 and 150",
-        "code": "out_of_range"
-      }
-    ]
-  }
-}
-```
+Errors use the typed error contracts in `packages/py/contracts`, never an ad-hoc dict. Request
+validation failures keep FastAPI's 422 shape (`{"detail": [...]}`), which OpenAPI already
+describes. Stream errors are `ErrorEvent`s (plan section 8).
 
 ### Response Envelope Variants
 
@@ -230,11 +203,8 @@ LIMIT 21;  -- fetch one extra to determine has_next
 
 ```json
 {
-  "data": [...],
-  "meta": {
-    "has_next": true,
-    "next_cursor": "eyJpZCI6MTQzfQ"
-  }
+  "items": [...],
+  "next_cursor": "eyJpZCI6MTQzfQ"
 }
 ```
 
@@ -342,22 +312,13 @@ X-RateLimit-Reset: 1640000000
 # When exceeded
 HTTP/1.1 429 Too Many Requests
 Retry-After: 60
-{
-  "error": {
-    "code": "rate_limit_exceeded",
-    "message": "Rate limit exceeded. Try again in 60 seconds."
-  }
-}
 ```
 
-### Rate Limit Tiers
+### Where to Rate-Limit
 
-| Tier | Limit | Window | Use Case |
-|------|-------|--------|----------|
-| Anonymous | 30/min | Per IP | Public endpoints |
-| Authenticated | 100/min | Per user | Standard API access |
-| Premium | 1000/min | Per API key | Paid API plans |
-| Internal | 10000/min | Per service | Service-to-service |
+Threadhaven is single-user on localhost: rate-limit only the auth endpoints (login, token
+creation) to slow password guessing. Other endpoints need no limit. A rate-limiting library is a
+new dependency and needs a card that names it.
 
 ## Versioning
 
@@ -403,112 +364,31 @@ Accept: application/vnd.myapp.v2+json
 
 ## Implementation Patterns
 
-### TypeScript (Next.js API Route)
+### FastAPI (Threadhaven)
 
-```typescript
-import { z } from "zod";
-import { NextRequest, NextResponse } from "next/server";
-
-const createUserSchema = z.object({
-  email: z.string().email(),
-  name: z.string().min(1).max(100),
-});
-
-export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const parsed = createUserSchema.safeParse(body);
-
-  if (!parsed.success) {
-    return NextResponse.json({
-      error: {
-        code: "validation_error",
-        message: "Request validation failed",
-        details: parsed.error.issues.map(i => ({
-          field: i.path.join("."),
-          message: i.message,
-          code: i.code,
-        })),
-      },
-    }, { status: 422 });
-  }
-
-  const user = await createUser(parsed.data);
-
-  return NextResponse.json(
-    { data: user },
-    {
-      status: 201,
-      headers: { Location: `/api/v1/users/${user.id}` },
-    },
-  );
-}
-```
-
-### Python (Django REST Framework)
+Routers live in `apps/api`; request and response models come from `packages/py/contracts`. Return
+the resource itself (no `{"data": ...}` envelope) or raise a typed error contract.
 
 ```python
-from rest_framework import serializers, viewsets, status
-from rest_framework.response import Response
+from fastapi import APIRouter, Response, status
 
-class CreateUserSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    name = serializers.CharField(max_length=100)
+from threadhaven_api.dependencies import DbDep, SessionDep
+from threadhaven_contracts.conversations import ConversationCreate, ConversationOut
+from threadhaven_core.conversations import create_conversation
 
-class UserSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = User
-        fields = ["id", "email", "name", "created_at"]
+router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 
-class UserViewSet(viewsets.ModelViewSet):
-    serializer_class = UserSerializer
-    permission_classes = [IsAuthenticated]
 
-    def get_serializer_class(self):
-        if self.action == "create":
-            return CreateUserSerializer
-        return UserSerializer
-
-    def create(self, request):
-        serializer = CreateUserSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = UserService.create(**serializer.validated_data)
-        return Response(
-            {"data": UserSerializer(user).data},
-            status=status.HTTP_201_CREATED,
-            headers={"Location": f"/api/v1/users/{user.id}"},
-        )
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create(
+    payload: ConversationCreate, response: Response, db: DbDep, _: SessionDep
+) -> ConversationOut:
+    conversation = await create_conversation(db, payload)
+    response.headers["Location"] = f"/api/v1/conversations/{conversation.id}"
+    return conversation
 ```
 
-### Go (net/http)
-
-```go
-func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
-    var req CreateUserRequest
-    if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-        writeError(w, http.StatusBadRequest, "invalid_json", "Invalid request body")
-        return
-    }
-
-    if err := req.Validate(); err != nil {
-        writeError(w, http.StatusUnprocessableEntity, "validation_error", err.Error())
-        return
-    }
-
-    user, err := h.service.Create(r.Context(), req)
-    if err != nil {
-        switch {
-        case errors.Is(err, domain.ErrEmailTaken):
-            writeError(w, http.StatusConflict, "email_taken", "Email already registered")
-        default:
-            writeError(w, http.StatusInternalServerError, "internal_error", "Internal error")
-        }
-        return
-    }
-
-    w.Header().Set("Location", fmt.Sprintf("/api/v1/users/%s", user.ID))
-    writeJSON(w, http.StatusCreated, map[string]any{"data": user})
-}
-```
+Module and function names are illustrative; the cards define the real ones.
 
 ## API Design Checklist
 

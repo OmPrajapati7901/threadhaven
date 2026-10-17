@@ -10,16 +10,16 @@ paths:
 # React Testing
 
 > This file extends [common/testing.md](../common/testing.md) with React specific content.
+>
+> Installed today: Vitest, jsdom and React Testing Library (`@testing-library/react`, `dom`,
+> `jest-dom`). `@testing-library/user-event`, MSW and `vitest-axe` are **not** dependencies: use them
+> only once a card names them. Axe checks run in Playwright (plan section 10).
 
 ## Library Choice
 
 - **React Testing Library (RTL)** — the standard for component testing. Tests behavior through the rendered DOM.
-- **Vitest** — preferred runner for new Vite-based projects. Faster than Jest, native ESM, same API.
-- **Jest** — still the default for Next.js / CRA projects. RTL works identically.
-- **Playwright Component Testing** — when component tests need a real browser engine (animation, layout, complex events)
-- **Cypress Component Testing** — alternative real-browser component runner
-
-Pick one component test runner per project — do not mix RTL + Playwright CT in the same repo.
+- **Vitest** — the runner here (`pnpm --filter web test`, or `just test web`).
+- **Playwright** — end-to-end flows with the scripted fake model adapter, when a test needs a real browser.
 
 ## Core Principle
 
@@ -164,7 +164,7 @@ test("useCounter increments", () => {
 ## Accessibility Assertions
 
 ```tsx
-import { axe } from "vitest-axe";   // or jest-axe
+import { axe } from "vitest-axe";   // not installed yet: needs a card
 
 test("UserCard has no a11y violations", async () => {
   const { container } = render(<UserCard user={mockUser} />);
@@ -183,23 +183,18 @@ Component test with RTL + JSDOM cannot:
 - Test browser-native animation, CSS transitions
 - Test cross-frame interactions (iframes, popups)
 
-For those, use Playwright Component Testing or end-to-end Playwright/Cypress runs. See [e2e-testing skill](../../skills/e2e-testing/SKILL.md).
+For those, use end-to-end Playwright runs. See [e2e-testing skill](../../skills/e2e-testing/SKILL.md).
 
-## Coverage Targets
+## Coverage
 
-| Layer | Target |
-|---|---|
-| Pure utility functions | ≥90% |
-| Custom hooks | ≥85% |
-| Components (presentational) | ≥80% — behavior, not lines |
-| Container components | ≥70% — golden paths + error states |
-| Pages (E2E covered separately) | Smoke test per route minimum |
+No percentage gate (see [common/testing.md](../common/testing.md)). Every component gets a test
+for its golden path and its error and empty states; every route gets at least a smoke test.
 
 ## Anti-Patterns
 
 - Asserting on `container.querySelector` — bypasses accessibility queries
 - Asserting on number of renders — implementation detail
-- Mocking React hooks (`jest.mock("react", ...)`) — refactor the component instead
+- Mocking React hooks (`vi.mock("react", ...)`) — refactor the component instead
 - Mocking child components by default — tests the integration, not the parent in isolation
 - Manual `act()` warnings ignored — they indicate real bugs
 

@@ -9,29 +9,23 @@ paths:
 
 ## Framework
 
-Use **pytest** as the testing framework.
+Use **pytest** with **pytest-asyncio** (`asyncio_mode = "auto"`, so async tests need no marker)
+and **hypothesis** for property tests. Run one package with `just test <package>`, everything with
+`just check`.
 
 ## Coverage
 
-```bash
-pytest --cov=src --cov-report=term-missing
-```
+There is no coverage gate (see [common/testing.md](../common/testing.md)). `pytest-cov` is not a
+dependency; for a one-off report use `uv run --with pytest-cov pytest --cov --cov-report=term-missing`.
 
 ## Test Organization
 
-Use `pytest.mark` for test categorization:
-
-```python
-import pytest
-
-@pytest.mark.unit
-def test_calculate_total():
-    ...
-
-@pytest.mark.integration
-def test_database_connection():
-    ...
-```
+- Tests live in `packages/py/<name>/tests/` and `apps/api/tests/`; the Architect's locked tests in
+  `tests/locked/`, which you never edit
+- Organize by directory, not by custom markers: pytest runs with `--strict-markers` and no custom
+  markers are registered, so `@pytest.mark.unit` fails
+- Test the API through `httpx.AsyncClient(transport=ASGITransport(app=create_app()))`
+- Mock model calls with the scripted fake adapter, never a real provider
 
 ## Reference
 

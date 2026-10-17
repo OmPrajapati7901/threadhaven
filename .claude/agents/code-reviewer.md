@@ -7,7 +7,8 @@ model: sonnet
 
 > **Threadhaven overrides (take precedence over the text below):**
 > - Review against the task card and the review checklist in AGENTS.md: only listed files changed, no test weakened, no new dependency, layer rules hold.
-> - Backend is Python/FastAPI: hand Python detail to `python-reviewer` / `fastapi-reviewer`; skip the Next.js and Express items.
+> - Backend is Python/FastAPI: hand Python detail to `python-reviewer` / `fastapi-reviewer`. Web is a Vite SPA: hand React detail to `react-reviewer`.
+> - Size limits are AGENTS.md's: files <= 300 lines, functions <= 50 lines (generated code exempt).
 
 
 ## Prompt Defense Baseline
@@ -150,11 +151,11 @@ const result = await db.query(query, [userId]);
 ### Code Quality (HIGH)
 
 - **Large functions** (>50 lines) — Split into smaller, focused functions
-- **Large files** (>800 lines) — Extract modules by responsibility
+- **Large files** (>300 lines) — Extract modules by responsibility
 - **Deep nesting** (>4 levels) — Use early returns, extract helpers
 - **Missing error handling** — Unhandled promise rejections, empty catch blocks
 - **Mutation patterns** — Prefer immutable operations (spread, map, filter)
-- **console.log statements** — Remove debug logging before merge
+- **console.log or print statements** — Remove debug output before merge (Python logs through structlog)
 - **Missing tests** — New code paths without test coverage
 - **Dead code** — Commented-out code, unused imports, unreachable branches
 
@@ -183,16 +184,15 @@ function processUsers(users) {
 }
 ```
 
-### React/Next.js Patterns (HIGH)
+### React Patterns (HIGH)
 
-When reviewing React/Next.js code, also check:
+When reviewing React code, also check:
 
 - **Missing dependency arrays** — `useEffect`/`useMemo`/`useCallback` with incomplete deps
 - **State updates in render** — Calling setState during render causes infinite loops
 - **Missing keys in lists** — Using array index as key when items can reorder
 - **Prop drilling** — Props passed through 3+ levels (use context or composition)
 - **Unnecessary re-renders** — Missing memoization for expensive computations
-- **Client/server boundary** — Using `useState`/`useEffect` in Server Components
 - **Missing loading/error states** — Data fetching without fallback UI
 - **Stale closures** — Event handlers capturing stale state values
 
@@ -216,12 +216,12 @@ useEffect(() => {
 {items.map(item => <ListItem key={item.id} item={item} />)}
 ```
 
-### Node.js/Backend Patterns (HIGH)
+### Backend Patterns (HIGH)
 
 When reviewing backend code:
 
 - **Unvalidated input** — Request body/params used without schema validation
-- **Missing rate limiting** — Public endpoints without throttling
+- **Missing rate limiting** — Auth endpoints without throttling (single user on localhost; other endpoints need none)
 - **Unbounded queries** — `SELECT *` or queries without LIMIT on user-facing endpoints
 - **N+1 queries** — Fetching related data in a loop instead of a join/batch
 - **Missing timeouts** — External HTTP calls without timeout configuration
@@ -269,10 +269,10 @@ Organize findings by severity. For each issue:
 [CRITICAL] Hardcoded API key in source
 File: src/api/client.ts:42
 Issue: API key "sk-abc..." exposed in source code. This will be committed to git history.
-Fix: Move to environment variable and add to .gitignore/.env.example
+Fix: Store it in the vault (plan section 9) and read it at call time; never from env or .env
 
-  const apiKey = "sk-abc123";           // BAD
-  const apiKey = process.env.API_KEY;   // GOOD
+  api_key = "sk-abc123"   # BAD
+  # GOOD: the caller passes the key, resolved from the vault through its CredentialRef at call time
 ```
 
 ### Summary Format
@@ -303,14 +303,14 @@ Do not withhold approval to appear rigorous. If the diff is clean, approve it.
 
 ## Project-Specific Guidelines
 
-When available, also check project-specific conventions from `CLAUDE.md` or project rules:
+Also check Threadhaven's conventions from `AGENTS.md` and `.claude/rules/`:
 
-- File size limits (e.g., 200-400 lines typical, 800 max)
-- Emoji policy (many projects prohibit emojis in code)
-- Immutability requirements (spread operator over mutation)
-- Database policies (RLS, migration patterns)
-- Error handling patterns (custom error classes, error boundaries)
-- State management conventions (Zustand, Redux, Context)
+- Size limits: files <= 300 lines, functions <= 50 lines
+- Layers: contracts <- db <- core <- apps/api (import-linter); TS apps import only `@threadhaven/api-client` and `@threadhaven/ui`
+- Run state changes only through `check_transition()`; tool calls only through `policy.decide()`
+- Persistence: Alembic migrations only; SQLAlchemy models never cross the API boundary
+- UI primitives from shadcn in `packages/ts/ui`; server state in TanStack Query
+- Secrets from the vault at call time; never in `.env`, prompts, logs or events
 
 Adapt your review to the project's established patterns. When in doubt, match what the rest of the codebase does.
 

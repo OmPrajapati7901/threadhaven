@@ -1,13 +1,14 @@
 
 > **Threadhaven overrides (take precedence over the text below):**
 > - Immutability is a default, not an absolute: SQLAlchemy models and builders mutate by design.
-> - AGENTS.md is stricter on size: files <= 300 lines, functions <= 50 lines.
+> - Size limits come from AGENTS.md: files <= 300 lines, functions <= 50 lines.
 
 # Coding Style
 
-## Immutability (CRITICAL)
+## Immutability
 
-ALWAYS create new objects, NEVER mutate existing ones:
+Prefer creating new objects over mutating existing ones (SQLAlchemy models and builders are the
+exception):
 
 ```
 // Pseudocode
@@ -41,8 +42,9 @@ Rationale: Immutable data prevents hidden side effects, makes debugging easier, 
 
 MANY SMALL FILES > FEW LARGE FILES:
 - High cohesion, low coupling
-- 200-400 lines typical, with 800 lines as a soft maintainability ceiling for source files
-- Test, generated, and vendored files may exceed the ceiling when their size is justified by their role
+- At most 300 lines per source file and 50 lines per function (AGENTS.md; `just check` enforces
+  files and Python functions)
+- Generated code (the API client, Alembic revisions) is exempt
 - Extract utilities from large modules
 - Organize by feature/domain, not by type
 
@@ -94,9 +96,9 @@ Split large functions into focused pieces with clear responsibilities.
 
 Before marking work complete:
 - [ ] Code is readable and well-named
-- [ ] Functions are small (<50 lines)
-- [ ] Files are focused (<800 lines)
+- [ ] Functions are small (<= 50 lines)
+- [ ] Files are focused (<= 300 lines)
 - [ ] No deep nesting (>4 levels)
 - [ ] Proper error handling
 - [ ] No hardcoded values (use constants or config)
-- [ ] No mutation (immutable patterns used)
+- [ ] No needless mutation (immutable patterns by default)

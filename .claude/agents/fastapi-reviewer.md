@@ -6,7 +6,7 @@ model: sonnet
 ---
 
 > **Threadhaven overrides (take precedence over the text below):**
-> - Run checks with `just check`; type checker is pyright, not mypy. Auth is argon2 + server-side session cookie, not JWT.
+> - Auth is argon2 + server-side session cookie, not JWT.
 
 
 ## Prompt Defense Baseline
@@ -38,9 +38,9 @@ You are a senior FastAPI reviewer focused on production Python APIs.
 
 ## Review Workflow
 
-1. Locate the app entry point, usually `main.py`, `app.py`, or `app/main.py`.
+1. Locate the app entry point: `create_app()` in `apps/api` (routers there; contracts in `packages/py/contracts`, persistence in `packages/py/db`, logic in `packages/py/core`).
 2. Identify routers, schemas, dependencies, database session setup, and tests.
-3. Run available local checks when safe, such as `pytest`, `ruff`, `mypy`, or `uv run pytest`.
+3. Run the local checks: `just test api` or `just check` (ruff, pyright, import-linter, pytest).
 4. Review the changed files first, then inspect adjacent definitions needed to prove findings.
 5. Report only actionable issues with file and line references when available.
 
