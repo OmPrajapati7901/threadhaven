@@ -5,19 +5,20 @@ your documents streams an answer that cites files, runs survive a kill, and CI c
 client. Write new cards from [TEMPLATE.md](TEMPLATE.md).
 
 **Status:** `Ready` = can be handed out now. `Draft` = fully specified, but the Architect must write
-and commit its locked tests first (and, for P0-13, finish spike S4). Every card is complete; no
-card is a stub.
+and commit its locked tests first (and, for P0-13, finish spike S4). `Done` = merged. Every card is
+complete; no card is a stub. A card's locked tests live on its `card/<ID>-<slug>` branch until the
+card is implemented there, so `main` stays green.
 
 ## In dependency order
 
 | Order | ID | Card | Tier | Role | Depends on | Estimate (h) | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | [P0-01](P0-01.md) | Scaffold the monorepo | M | Architect | — | 6–8 | Ready |
-| 2 | [P0-02](P0-02.md) | Finish the agent rules and record the first decisions | S | Architect | P0-01 | 2 | Ready |
-| 3 | [P0-23](P0-23.md) | Logging and telemetry wiring | M | Implementer | P0-01 | 2–3 | Draft |
-| 4 | [P0-03](P0-03.md) | Health contract and deterministic OpenAPI export | M | Implementer | P0-01 | 3–4 | Draft |
+| 1 | [P0-01](P0-01.md) | Scaffold the monorepo | M | Architect | — | 6–8 | Done |
+| 2 | [P0-02](P0-02.md) | Finish the agent rules and record the first decisions | S | Architect | P0-01 | 2 | Done |
+| 3 | [P0-23](P0-23.md) | Logging and telemetry wiring | M | Implementer | P0-01 | 2–3 | Ready |
+| 4 | [P0-03](P0-03.md) | Health contract and deterministic OpenAPI export | M | Implementer | P0-01 | 3–4 | Ready |
 | 5 | [P0-04](P0-04.md) | Generate the TypeScript client and fail on drift | S | Junior | P0-03 | 2–3 | Draft |
-| 6 | [P0-08](P0-08.md) | Run state machine | S | Junior | P0-03 | 1–2 | Draft |
+| 6 | [P0-08](P0-08.md) | Run state machine | S | Junior | P0-03 | 1–2 | Ready |
 | 7 | [P0-05](P0-05.md) | Database models and Alembic baseline | M | Implementer | P0-03, P0-08 | 4–6 | Draft |
 | 8 | [P0-06](P0-06.md) | Workspace-scoped sessions and the API database dependency | M | Implementer | P0-05 | 4–5 | Draft |
 | 9 | [P0-07](P0-07.md) | Single-user setup, login and sessions | M | Implementer | P0-06 | 5–7 | Draft |
@@ -55,8 +56,8 @@ total above.
 
 | ID | Card | Tier | Role | Depends on | Estimate (h) | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| [P0-25](P0-25.md) | Define each reviewer agent once and generate the per-tool copies | M | Implementer | P0-02 | 3–4 | Ready |
-| [P0-26](P0-26.md) | Align the P0 cards with the extensibility review | L | Architect | P0-25 | 3–4 | In review |
+| [P0-25](P0-25.md) | Define each reviewer agent once and generate the per-tool copies | M | Implementer | P0-02 | 3–4 | Done |
+| [P0-26](P0-26.md) | Align the P0 cards with the extensibility review | L | Architect | P0-25 | 3–4 | Done |
 
 ## Files beside the cards
 

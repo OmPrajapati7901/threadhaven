@@ -90,8 +90,9 @@ Start OpenCode with `scripts/opencode.sh` so skills load once.
   number, hours `0`, `just check` = `in progress`, review result `pending`.
 - Stop: before you stop (done, failed or stuck), update that row: hours spent, the `just check`
   result (green, or red with the failing step) and short notes. No `|` inside a cell.
-- The Architect fills in the review result. On a `card/<ID>-<slug>` branch, `just check` and CI
-  fail until the row exists.
+- The Architect fills in the review result, and after the merge sets the card's status to `Done`
+  in the card and in `docs/cards/README.md` (with the next card's branch). On a
+  `card/<ID>-<slug>` branch, `just check` and CI fail until the row exists.
 
 ## When stuck
 If anything is ambiguous or a locked test looks wrong, write `docs/cards/<ID>.QUESTIONS.md`
