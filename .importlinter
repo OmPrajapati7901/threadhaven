@@ -31,6 +31,73 @@ forbidden_modules =
     threadhaven_db
 allow_indirect_imports = True
 
+# AGENTS.md: from core, providers and tools import only threadhaven_core.interfaces (protocols,
+# tool definition types, the untrusted-content wrapper). Settings and wiring stay in the app.
+[importlinter:contract:adapters-use-core-interfaces]
+name = Providers and tools use only threadhaven_core.interfaces from core
+type = forbidden
+source_modules =
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    threadhaven_core
+ignore_imports =
+    threadhaven_providers -> threadhaven_core.interfaces
+    threadhaven_providers -> threadhaven_core.interfaces.**
+    threadhaven_providers.** -> threadhaven_core.interfaces
+    threadhaven_providers.** -> threadhaven_core.interfaces.**
+    threadhaven_tools -> threadhaven_core.interfaces
+    threadhaven_tools -> threadhaven_core.interfaces.**
+    threadhaven_tools.** -> threadhaven_core.interfaces
+    threadhaven_tools.** -> threadhaven_core.interfaces.**
+unmatched_ignore_imports_alerting = none
+allow_indirect_imports = True
+
+# Vendor libraries stay behind the package that adapts them (docs/guides/extensible-software.md §3.2).
+[importlinter:contract:model-sdks-in-providers]
+name = Only providers import model SDKs
+type = forbidden
+source_modules =
+    threadhaven_api
+    threadhaven_contracts
+    threadhaven_core
+    threadhaven_db
+    threadhaven_evals
+    threadhaven_tools
+forbidden_modules =
+    openai
+    anthropic
+# Direct imports only: the API importing a provider that imports openai is the design.
+allow_indirect_imports = True
+
+[importlinter:contract:web-framework-in-api]
+name = Only the API app imports the web framework
+type = forbidden
+source_modules =
+    threadhaven_contracts
+    threadhaven_core
+    threadhaven_db
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    fastapi
+    starlette
+    sse_starlette
+allow_indirect_imports = True
+
+[importlinter:contract:persistence-out-of-adapters]
+name = Contracts, providers and tools never import persistence libraries
+type = forbidden
+source_modules =
+    threadhaven_contracts
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    sqlalchemy
+    alembic
+    aiosqlite
+allow_indirect_imports = True
+
 # evals drives the system from outside; nothing in the product imports it.
 [importlinter:contract:evals-on-top]
 name = Nothing imports evals

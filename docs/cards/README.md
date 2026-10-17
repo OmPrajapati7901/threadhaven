@@ -24,21 +24,21 @@ card is a stub.
 | 10 | [P0-09](P0-09.md) | Model I/O contracts, adapter protocol and shared adapter tests | L | Architect | P0-03 | 4–6 | Ready |
 | 11 | [P0-10](P0-10.md) | Scripted fake model adapter | S | Junior | P0-09 | 2–3 | Draft |
 | 12 | [P0-11](P0-11.md) | OpenAI-compatible adapter (OmniRoute and Ollama) | M | Implementer | P0-09, P0-10 | 6–8 | Draft |
-| 13 | [P0-12](P0-12.md) | Run store: state, steps and the event log | M | Implementer | P0-06, P0-08 | 5–6 | Draft |
+| 13 | [P0-12](P0-12.md) | Run store: state, steps and the event log | M | Implementer | P0-06, P0-08 | 6–7 | Draft |
 | 14 | [P0-16](P0-16.md) | Tool registry, effect classes and `workspace.read_file` | M | Implementer | P0-09 | 5–6 | Draft |
 | 15 | [P0-17](P0-17.md) | `kb.search` keyword tool over a folder | S | Junior | P0-16 | 3 | Draft |
 | 16 | [P0-13](P0-13.md) | Run supervisor: leases, heartbeats and resume | L | Architect | P0-12, spike S4 | 8–10 | Draft |
 | 17 | [P0-14](P0-14.md) | Run event stream (SSE) with replay | M | Implementer | P0-07, P0-12 | 6–8 | Draft |
 | 18 | [P0-15](P0-15.md) | Run events in OpenAPI and the TypeScript client | M | Implementer | P0-04, P0-14 | 3–4 | Draft |
 | 19 | [P0-24](P0-24.md) | Conversations and runs API | M | Implementer | P0-07, P0-12, P0-13 | 4–6 | Draft |
-| 20 | [P0-18](P0-18.md) | Agent loop v0 | L | Architect | P0-11, P0-13, P0-16, P0-17, P0-24 | 10–14 | Draft |
+| 20 | [P0-18](P0-18.md) | Agent loop v0 | L | Architect | P0-11, P0-13, P0-16, P0-17, P0-24 | 11–15 | Draft |
 | 21 | [P0-21](P0-21.md) | Usage ledger and run budgets | M | Implementer | P0-18 | 5–6 | Draft |
 | 22 | [P0-19](P0-19.md) | Web shell: UI package, routing, setup, login and list | M | Implementer | P0-04, P0-07, P0-24 | 6–8 | Draft |
 | 23 | [P0-20](P0-20.md) | Chat view with a live run timeline | M | Implementer | P0-15, P0-18, P0-19, P0-24 | 8–10 | Draft |
 | 24 | [P0-22](P0-22.md) | Kill -9 recovery harness | L | Architect | P0-13, P0-18 | 5–6 | Draft |
 
-**Total:** 109–144 hours of cards, plus about 48 hours of spikes (S1–S6 in
-[docs/spikes/](../spikes/README.md)), so P0 is about 157–192 hours, roughly 30 hours more than the
+**Total:** 111–146 hours of cards, plus about 48 hours of spikes (S1–S6 in
+[docs/spikes/](../spikes/README.md)), so P0 is about 159–194 hours, roughly 30 hours more than the
 plan's first estimate of 120–160 hours. Your logged hours per card (in [LOG.md](LOG.md)) replace
 these estimates after three weeks.
 
@@ -56,6 +56,7 @@ total above.
 | ID | Card | Tier | Role | Depends on | Estimate (h) | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | [P0-25](P0-25.md) | Define each reviewer agent once and generate the per-tool copies | M | Implementer | P0-02 | 3–4 | Ready |
+| [P0-26](P0-26.md) | Align the P0 cards with the extensibility review | L | Architect | P0-25 | 3–4 | In review |
 
 ## Files beside the cards
 

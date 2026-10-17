@@ -2,6 +2,7 @@
 > **Threadhaven overrides (take precedence over the text below):**
 > - Size limits come from AGENTS.md: files <= 300 lines, functions <= 50 lines. Use the reviewer agents in `.claude/agents/`.
 > - The Architect also checks the playbook list on `git diff main`: only the card's files changed, no test weakened or skipped, no new dependency, layer rules hold.
+> - Also check the warning signs in `docs/guides/extensible-software.md` §5 and the design invariants in `AGENTS.md`; cite the section in each finding. An abstraction whose trigger in `docs/guides/README.md` has not appeared is a finding too.
 
 # Code Review Standards
 

@@ -16,10 +16,14 @@ build process is `docs/playbook.md`.
 - `just sync-agents`   regenerate the per-tool reviewer agents from `.agents/agents/`
 - `just dev`     run the app locally (API on :8000, web on :5173 proxying /api)
 
-## Layers (enforced by import-linter; a violation fails CI)
+## Layers (enforced by import-linter for every package that exists; a violation fails CI)
 contracts <- db <- core <- apps/api ; providers, tools, sandbox, retrieval depend only on
-contracts and on interfaces in core. Packages never import apps. TS apps import only
-@threadhaven/api-client and @threadhaven/ui. No LLM or MCP SDK in any TypeScript package.
+contracts and on `threadhaven_core.interfaces` (protocols, tool definition types, the
+untrusted-content wrapper); they never read settings, the composition root in apps/api passes
+values in. Packages never import apps. Vendor libraries stay behind their adapter: `openai` and
+`anthropic` only in providers, FastAPI only in apps/api, SQLAlchemy never in contracts, providers
+or tools. TS apps import only @threadhaven/api-client and @threadhaven/ui. No LLM or MCP SDK in
+any TypeScript package (`scripts/check_ts_deps.py`).
 
 ## Rules
 - Change only the files your card lists under "Create/modify". Nothing else, except your row in
@@ -27,17 +31,40 @@ contracts and on interfaces in core. Packages never import apps. TS apps import 
 - Never edit, skip, weaken or delete a test under `tests/locked/`. If one seems wrong, stop.
 - Never edit existing lint/format configs to make checks pass (a hook blocks it in Claude Code and OpenCode).
 - No new dependencies unless the card names them. No agent or LLM frameworks (LangChain, LangGraph, LiteLLM) unless an ADR approves one.
-- Python 3.14 (ADR-0003; UUIDv7 via stdlib `uuid.uuid7()`), full type hints, `X | None`, pyright strict in contracts/core/db, ruff for lint + format. Pydantic v2 for every boundary model.
+- Python 3.14 (ADR-0003; UUIDv7 via stdlib `uuid.uuid7()`), full type hints, `X | None`, pyright strict in contracts/core/db/providers/tools, ruff for lint + format. Pydantic v2 for every boundary model.
 - Files <= 300 lines, functions <= 50 lines (`just check` measures files and Python functions;
   reviewers check TypeScript functions). Logging via structlog; never print; never log secrets.
 - No coverage percentage gate: the card's locked tests pass and every new branch and error path
   has its own test.
 - Async for I/O. No module-level mutable state except settings.
-- Run state changes only through `check_transition()`; tool calls only through `policy.decide()`.
+- Run state changes only through `check_transition()`; tool calls only through `policy.decide()`
+  (an unknown tool name never reaches a tool: the registry answers it directly).
 - UI: add components with the shadcn CLI into packages/ts/ui; no other UI kit, no hand-rolled primitives.
 - Secrets come from the vault at call time; never from `.env`, never in prompts, logs or events.
 
+## Design invariants (every card and every review)
+- Enforcement is a direct call that fails closed (policy, budgets, workspace scoping). Observers
+  (event bus, logs, traces) subscribe and must never break a run; no mandatory step goes through
+  events.
+- Stored shapes carry a version `v` (events, checkpoints, message content). Within a version,
+  fields are only added, with defaults; never removed or renamed.
+- A unit of work that writes opens with `begin_write` or `scoped_session(..., write=True)`
+  (`BEGIN IMMEDIATE`); reads use the default. Sessions stay short: commit or close before awaiting
+  anything other than the database (a model call, a streamed response), and never hold a write
+  transaction while calling code that opens its own (`RunStore`, the supervisor): it waits on
+  itself until `busy_timeout` and fails.
+- A tool never crashes a run: the registry returns `ok=False` for an unknown tool, bad arguments,
+  a timeout or a handler error. Tool descriptions never name another tool.
+- Code that sleeps, polls or measures elapsed time takes its clock and sleep as parameters; tests
+  drive a fake clock instead of waiting on real time (`asyncio.timeout` around a call is fine).
+- Inside a run every log line carries `run_id` (and `step_id` inside a step), with one line per
+  model call and per tool call.
+- Add an abstraction only once its trigger in `docs/guides/README.md` (or the guide's section 6)
+  has appeared.
+
 ## Standards to read before editing (path-scoped; files carry "Threadhaven overrides" that win)
+- Design: `docs/guides/extensible-software.md`, only the sections your card cites;
+  `docs/guides/README.md` lists the patterns still waiting for their trigger
 - Any file: `.claude/rules/common/{coding-style,code-review,testing,security,git-workflow}.md`
 - Python: `.claude/rules/python/{coding-style,testing,security}.md`; FastAPI code also `python/fastapi.md`
 - TypeScript: `.claude/rules/typescript/coding-style.md`; React also `.claude/rules/react/*.md`
