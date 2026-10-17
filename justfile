@@ -17,6 +17,7 @@ check:
     uv run pyright
     uv run lint-imports
     uv run python scripts/check_sizes.py
+    uv run python scripts/check_ts_deps.py
     uv run python scripts/sync_agents.py --check
     uv run pytest
     pnpm biome ci .

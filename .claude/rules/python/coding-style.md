@@ -38,7 +38,7 @@ class Point(NamedTuple):
 
 - **ruff format** for code formatting (`just fmt`)
 - **ruff** for linting and import sorting (its isort rules: `uv run ruff check --select I --fix .`)
-- **pyright** for type checking (strict in contracts, core, db)
+- **pyright** for type checking (strict in contracts, core, db, providers, tools)
 - Do not add black, isort or mypy
 
 ## Reference

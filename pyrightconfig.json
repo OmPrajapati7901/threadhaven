@@ -1,7 +1,13 @@
 {
   "include": ["apps/api", "packages/py", "scripts"],
   "exclude": ["**/node_modules", "**/__pycache__", "**/.venv"],
-  "strict": ["packages/py/contracts", "packages/py/core", "packages/py/db"],
+  "strict": [
+    "packages/py/contracts",
+    "packages/py/core",
+    "packages/py/db",
+    "packages/py/providers",
+    "packages/py/tools"
+  ],
   "extraPaths": [
     "apps/api/src",
     "packages/py/contracts/src",
