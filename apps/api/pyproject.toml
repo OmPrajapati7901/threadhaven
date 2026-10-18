@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "FastAPI app: routers, SSE, auth and wiring."
 requires-python = ">=3.14"
 dependencies = [
+  "opentelemetry-instrumentation-fastapi",
   "fastapi>=0.143.0",
   "threadhaven-contracts",
   "threadhaven-core",
