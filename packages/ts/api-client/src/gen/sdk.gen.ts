@@ -18,6 +18,9 @@ import type {
   SetupData,
   SetupErrors,
   SetupResponses,
+  StreamRunEventsData,
+  StreamRunEventsErrors,
+  StreamRunEventsResponses,
 } from "./types.gen";
 
 export type Options<
@@ -121,5 +124,18 @@ export const getHealth = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetHealthResponses, unknown, ThrowOnError> =>
   (options?.client ?? client).get<GetHealthResponses, unknown, ThrowOnError>({
     url: "/api/v1/health",
+    ...options,
+  });
+
+/**
+ * Stream Run Events
+ *
+ * Stream a run's events as SSE: replay after Last-Event-ID, then follow live events.
+ */
+export const streamRunEvents = <ThrowOnError extends boolean = false>(
+  options: Options<StreamRunEventsData, ThrowOnError>,
+): RequestResult<StreamRunEventsResponses, StreamRunEventsErrors, ThrowOnError> =>
+  (options.client ?? client).get<StreamRunEventsResponses, StreamRunEventsErrors, ThrowOnError>({
+    url: "/api/v1/runs/{run_id}/events",
     ...options,
   });

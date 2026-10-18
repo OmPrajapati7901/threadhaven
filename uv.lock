@@ -1514,6 +1514,19 @@ asyncio = [
 ]
 
 [[package]]
+name = "sse-starlette"
+version = "3.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "starlette" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e4/be/0123026f719d1a7936f214a88b553bb5701e04ff2511147c1dab0c5035eb/sse_starlette-3.5.0.tar.gz", hash = "sha256:75de713aa8a9441513cc283220826da079d982770965b951e9437720e8bafdb2", size = 36794, upload-time = "2026-09-28T17:48:14.7Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/e4/cdda14023c316d71493bc54fdffc3dd006631b88866145c9d3cc33e0f1df/sse_starlette-3.5.0-py3-none-any.whl", hash = "sha256:3e6e1070df3f0f5d9cea81496de92dbb72f6721871d99748ece67441dd8b7997", size = 17407, upload-time = "2026-09-28T17:48:13.228Z" },
+]
+
+[[package]]
 name = "starlette"
 version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1590,6 +1603,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "keyring" },
     { name = "opentelemetry-instrumentation-fastapi" },
+    { name = "sse-starlette" },
     { name = "threadhaven-contracts" },
     { name = "threadhaven-core" },
     { name = "threadhaven-db" },
@@ -1604,6 +1618,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.143.0" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "opentelemetry-instrumentation-fastapi" },
+    { name = "sse-starlette", specifier = ">=3.5.0" },
     { name = "threadhaven-contracts", editable = "packages/py/contracts" },
     { name = "threadhaven-core", editable = "packages/py/core" },
     { name = "threadhaven-db", editable = "packages/py/db" },

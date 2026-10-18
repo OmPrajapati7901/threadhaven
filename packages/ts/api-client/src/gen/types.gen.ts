@@ -222,3 +222,36 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type StreamRunEventsData = {
+  body?: never;
+  path: {
+    /**
+     * Run Id
+     */
+    run_id: string;
+  };
+  query?: {
+    /**
+     * After Seq
+     */
+    after_seq?: number | null;
+  };
+  url: "/api/v1/runs/{run_id}/events";
+};
+
+export type StreamRunEventsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type StreamRunEventsError = StreamRunEventsErrors[keyof StreamRunEventsErrors];
+
+export type StreamRunEventsResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown;
+};

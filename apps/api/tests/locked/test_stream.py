@@ -108,9 +108,7 @@ async def finished_run(env: Env, usage_events: int = 3) -> uuid.UUID:
     run_id = await env.new_run(store)
     await store.transition(run_id, RunState.RUNNING)
     for index in range(usage_events):
-        await store.append(
-            run_id, "usage.updated", {"tokens_in": index, "tokens_out": index}
-        )
+        await store.append(run_id, "usage.updated", {"tokens_in": index, "tokens_out": index})
     await store.transition(run_id, RunState.COMPLETED)
     return run_id
 
