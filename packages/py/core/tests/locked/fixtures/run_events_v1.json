@@ -1,0 +1,87 @@
+{
+  "run_id": "0194f0a0-0000-7000-8000-000000000001",
+  "step_id": "0194f0a0-0000-7000-8000-000000000002",
+  "message_id": "0194f0a0-0000-7000-8000-000000000003",
+  "rows": [
+    {
+      "seq": 1,
+      "v": 1,
+      "type": "run.state_changed",
+      "step_id": null,
+      "created_at": "2026-01-01T00:00:01Z",
+      "payload": { "from_state": null, "to_state": "queued", "reason": null }
+    },
+    {
+      "seq": 2,
+      "v": 1,
+      "type": "message.delta",
+      "step_id": "0194f0a0-0000-7000-8000-000000000002",
+      "created_at": "2026-01-01T00:00:02Z",
+      "payload": { "message_id": "0194f0a0-0000-7000-8000-000000000003", "text": "Hel" }
+    },
+    {
+      "seq": 3,
+      "v": 1,
+      "type": "message.completed",
+      "step_id": "0194f0a0-0000-7000-8000-000000000002",
+      "created_at": "2026-01-01T00:00:03Z",
+      "payload": {
+        "message_id": "0194f0a0-0000-7000-8000-000000000003",
+        "text": "Hello",
+        "citations": [{ "file": "notes.md", "snippet": "hello" }]
+      }
+    },
+    {
+      "seq": 4,
+      "v": 1,
+      "type": "tool.started",
+      "step_id": "0194f0a0-0000-7000-8000-000000000002",
+      "created_at": "2026-01-01T00:00:04Z",
+      "payload": {
+        "tool_call_id": "call-1",
+        "tool": "read_file",
+        "args_preview": { "path": "notes.md" }
+      }
+    },
+    {
+      "seq": 5,
+      "v": 1,
+      "type": "tool.completed",
+      "step_id": "0194f0a0-0000-7000-8000-000000000002",
+      "created_at": "2026-01-01T00:00:05Z",
+      "payload": { "tool_call_id": "call-1", "ok": true, "summary": "read 5 bytes" }
+    },
+    {
+      "seq": 6,
+      "v": 1,
+      "type": "usage.updated",
+      "step_id": null,
+      "created_at": "2026-01-01T00:00:06Z",
+      "payload": { "tokens_in": 10, "tokens_out": 20, "tokens_remaining": 970 }
+    },
+    {
+      "seq": 7,
+      "v": 1,
+      "type": "error",
+      "step_id": null,
+      "created_at": "2026-01-01T00:00:07Z",
+      "payload": { "category": "provider", "message": "model unavailable", "retryable": true }
+    },
+    {
+      "seq": 8,
+      "v": 1,
+      "type": "step.discarded",
+      "step_id": "0194f0a0-0000-7000-8000-000000000002",
+      "created_at": "2026-01-01T00:00:08Z",
+      "payload": { "reason": "provider_error" }
+    },
+    {
+      "seq": 9,
+      "v": 1,
+      "type": "run.completed",
+      "step_id": null,
+      "created_at": "2026-01-01T00:00:09Z",
+      "payload": { "outcome": "failed" }
+    }
+  ]
+}
