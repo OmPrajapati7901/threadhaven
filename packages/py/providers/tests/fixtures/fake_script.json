@@ -1,0 +1,27 @@
+{
+  "turns": [
+    [
+      { "type": "text_delta", "text": "The renewal " },
+      { "type": "text_delta", "text": "is in March." },
+      { "type": "usage", "input_tokens": 12, "output_tokens": 6 },
+      { "type": "finished", "reason": "stop" }
+    ],
+    [
+      {
+        "type": "tool_call",
+        "call": {
+          "id": "call_1",
+          "name": "kb.search",
+          "arguments_json": "{\"query\": \"renewal\"}"
+        }
+      },
+      { "type": "usage", "input_tokens": 14, "output_tokens": 9 },
+      { "type": "finished", "reason": "tool_calls" }
+    ],
+    [
+      { "type": "text_delta", "text": "The lease terms are in leases.md." },
+      { "type": "usage", "input_tokens": 30, "output_tokens": 10 },
+      { "type": "finished", "reason": "stop" }
+    ]
+  ]
+}
