@@ -20,3 +20,6 @@ class Settings(BaseSettings):
     model_data_boundary: Literal["local", "plan", "free-tier", "paid-api"] = "local"
     model_key_ref: str | None = None  # "service/username" in the macOS Keychain
     fake_script: Path | None = None  # used when model_provider == "fake"
+    cookie_secure: bool = False
+    session_days: int = 7
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1", "[::1]", "test"]
