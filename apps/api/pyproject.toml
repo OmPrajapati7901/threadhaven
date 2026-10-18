@@ -12,6 +12,7 @@ dependencies = [
   "threadhaven-providers",
   "threadhaven-tools",
   "uvicorn[standard]>=0.54.0",
+  "keyring>=25.7.0",
 ]
 
 [build-system]
