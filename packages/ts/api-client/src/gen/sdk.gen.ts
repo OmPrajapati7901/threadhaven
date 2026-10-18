@@ -3,7 +3,22 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from "./client";
 import { client } from "./client.gen";
-import type { GetHealthData, GetHealthResponses } from "./types.gen";
+import type {
+  GetAuthStatusData,
+  GetAuthStatusResponses,
+  GetHealthData,
+  GetHealthResponses,
+  GetMeData,
+  GetMeResponses,
+  LoginData,
+  LoginErrors,
+  LoginResponses,
+  LogoutData,
+  LogoutResponses,
+  SetupData,
+  SetupErrors,
+  SetupResponses,
+} from "./types.gen";
 
 export type Options<
   TData extends TDataShape = TDataShape,
@@ -22,6 +37,79 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Login
+ *
+ * Log in with the owner password; ten failures in a row lock login for 15 minutes.
+ */
+export const login = <ThrowOnError extends boolean = false>(
+  options: Options<LoginData, ThrowOnError>,
+): RequestResult<LoginResponses, LoginErrors, ThrowOnError> =>
+  (options.client ?? client).post<LoginResponses, LoginErrors, ThrowOnError>({
+    url: "/api/v1/auth/login",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Logout
+ *
+ * Delete the session row and clear the cookie.
+ */
+export const logout = <ThrowOnError extends boolean = false>(
+  options?: Options<LogoutData, ThrowOnError>,
+): RequestResult<LogoutResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).post<LogoutResponses, unknown, ThrowOnError>({
+    url: "/api/v1/auth/logout",
+    ...options,
+  });
+
+/**
+ * Get Me
+ *
+ * Return the signed-in owner.
+ */
+export const getMe = <ThrowOnError extends boolean = false>(
+  options?: Options<GetMeData, ThrowOnError>,
+): RequestResult<GetMeResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<GetMeResponses, unknown, ThrowOnError>({
+    url: "/api/v1/auth/me",
+    ...options,
+  });
+
+/**
+ * Setup
+ *
+ * Create the owner, their workspace and a session; allowed once.
+ */
+export const setup = <ThrowOnError extends boolean = false>(
+  options: Options<SetupData, ThrowOnError>,
+): RequestResult<SetupResponses, SetupErrors, ThrowOnError> =>
+  (options.client ?? client).post<SetupResponses, SetupErrors, ThrowOnError>({
+    url: "/api/v1/auth/setup",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Get Auth Status
+ *
+ * Report whether the owner account still has to be created.
+ */
+export const getAuthStatus = <ThrowOnError extends boolean = false>(
+  options?: Options<GetAuthStatusData, ThrowOnError>,
+): RequestResult<GetAuthStatusResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<GetAuthStatusResponses, unknown, ThrowOnError>({
+    url: "/api/v1/auth/status",
+    ...options,
+  });
 
 /**
  * Get Health

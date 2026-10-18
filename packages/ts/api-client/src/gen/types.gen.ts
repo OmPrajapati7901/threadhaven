@@ -6,6 +6,26 @@ export type ClientOptions = {
 };
 
 /**
+ * AuthStatus
+ */
+export type AuthStatus = {
+  /**
+   * Setup Required
+   */
+  setup_required: boolean;
+};
+
+/**
+ * HTTPValidationError
+ */
+export type HttpValidationError = {
+  /**
+   * Detail
+   */
+  detail?: Array<ValidationError>;
+};
+
+/**
  * HealthResponse
  */
 export type HealthResponse = {
@@ -18,6 +38,174 @@ export type HealthResponse = {
    */
   version: string;
 };
+
+/**
+ * LoginRequest
+ */
+export type LoginRequest = {
+  /**
+   * Password
+   */
+  password: string;
+};
+
+/**
+ * Me
+ */
+export type Me = {
+  /**
+   * Display Name
+   */
+  display_name: string;
+  /**
+   * User Id
+   */
+  user_id: string;
+  /**
+   * Workspace Id
+   */
+  workspace_id: string;
+};
+
+/**
+ * SetupRequest
+ */
+export type SetupRequest = {
+  /**
+   * Display Name
+   */
+  display_name: string;
+  /**
+   * Password
+   */
+  password: string;
+};
+
+/**
+ * ValidationError
+ */
+export type ValidationError = {
+  /**
+   * Context
+   */
+  ctx?: {
+    [key: string]: unknown;
+  };
+  /**
+   * Input
+   */
+  input?: unknown;
+  /**
+   * Location
+   */
+  loc: Array<string | number>;
+  /**
+   * Message
+   */
+  msg: string;
+  /**
+   * Error Type
+   */
+  type: string;
+};
+
+export type LoginData = {
+  body: LoginRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/auth/login";
+};
+
+export type LoginErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type LoginError = LoginErrors[keyof LoginErrors];
+
+export type LoginResponses = {
+  /**
+   * Successful Response
+   */
+  200: Me;
+};
+
+export type LoginResponse = LoginResponses[keyof LoginResponses];
+
+export type LogoutData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/auth/logout";
+};
+
+export type LogoutResponses = {
+  /**
+   * Successful Response
+   */
+  204: void;
+};
+
+export type LogoutResponse = LogoutResponses[keyof LogoutResponses];
+
+export type GetMeData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/auth/me";
+};
+
+export type GetMeResponses = {
+  /**
+   * Successful Response
+   */
+  200: Me;
+};
+
+export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
+
+export type SetupData = {
+  body: SetupRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/auth/setup";
+};
+
+export type SetupErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type SetupError = SetupErrors[keyof SetupErrors];
+
+export type SetupResponses = {
+  /**
+   * Successful Response
+   */
+  201: Me;
+};
+
+export type SetupResponse = SetupResponses[keyof SetupResponses];
+
+export type GetAuthStatusData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/auth/status";
+};
+
+export type GetAuthStatusResponses = {
+  /**
+   * Successful Response
+   */
+  200: AuthStatus;
+};
+
+export type GetAuthStatusResponse = GetAuthStatusResponses[keyof GetAuthStatusResponses];
 
 export type GetHealthData = {
   body?: never;

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from importlib.metadata import version
 
 import structlog
@@ -10,6 +11,7 @@ from fastapi import APIRouter, FastAPI
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from threadhaven_api.auth.routes import router as auth_router
 from threadhaven_contracts import HealthResponse
 from threadhaven_core.observability import configure_logging, configure_tracing
 from threadhaven_core.settings import Settings
@@ -34,6 +36,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         close_logging = configure_logging(settings)
         engine = create_engine(database_url(settings.data_dir))
+        app.state.settings = settings
         app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
         try:
             yield
@@ -46,10 +49,12 @@ def create_app() -> FastAPI:
                 close_logging()
 
     app = FastAPI(title="Threadhaven", lifespan=lifespan)
+    app.state.clock = lambda: datetime.now(UTC)
     if provider is not None:
         FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
 
     app.include_router(router)
+    app.include_router(auth_router)
 
     return app
 
