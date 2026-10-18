@@ -1,9 +1,11 @@
 """Workspace-scoped file tools. Every path is proven to stay inside the workspace."""
 
 import asyncio
+import fcntl
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -43,13 +45,31 @@ def workspace_path(root: Path, requested: str) -> Path:
     return candidate
 
 
-def _read_bounded(path: Path) -> bytes:
-    """Read at most one byte past the limit from a regular file; never block on a FIFO."""
+def _fd_path(descriptor: int) -> Path | None:
+    """The real path the kernel holds for an open descriptor, or None when it cannot say."""
+    if sys.platform == "darwin":
+        raw = fcntl.fcntl(descriptor, fcntl.F_GETPATH, bytes(1024))  # pyright: ignore[reportAttributeAccessIssue]
+        return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+    try:
+        return Path(f"/proc/self/fd/{descriptor}").readlink()
+    except OSError:
+        return None
+
+
+def _read_bounded(path: Path, root: Path) -> bytes:
+    """Read at most one byte past the limit from a regular, singly linked file inside root."""
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open(path, flags)
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        # A symlink swapped in after workspace_path resolved must not lead outside the workspace.
+        opened = _fd_path(descriptor)
+        if opened is None or not opened.is_relative_to(root):
+            raise ValueError("path escapes workspace")
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
             raise IsADirectoryError(path.name)
+        if info.st_nlink > 1:
+            raise ValueError("file has several hard links: not read")
         with os.fdopen(descriptor, "rb", closefd=False) as handle:
             return handle.read(MAX_READ_BYTES + 1)
     finally:
@@ -64,7 +84,7 @@ async def _read_file(args: BaseModel, ctx: ToolContext) -> ToolResult:
     requested = cast(ReadFileArgs, args).path
     try:
         path = workspace_path(ctx.workspace_dir, requested)
-        raw = await asyncio.to_thread(_read_bounded, path)
+        raw = await asyncio.to_thread(_read_bounded, path, ctx.workspace_dir.resolve(strict=True))
     except ValueError as error:
         return _failure(str(error))
     except FileNotFoundError:

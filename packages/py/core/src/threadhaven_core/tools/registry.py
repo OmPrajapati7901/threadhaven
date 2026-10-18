@@ -1,6 +1,7 @@
 """The tool registry: validates arguments, bounds the run time and never raises to the caller."""
 
 import asyncio
+import re
 from collections.abc import Iterable
 
 import structlog
@@ -17,16 +18,30 @@ class UnknownTool(KeyError):
     """No tool is registered under that name."""
 
 
+MAX_NAME_CHARS = 64
+MAX_REASON_CHARS = 512
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def _display_name(name: str) -> str:
+    """A model-supplied name, bounded and quoted unless it is plainly a tool name."""
+    if _SAFE_NAME.fullmatch(name):
+        return name
+    return repr(name[:MAX_NAME_CHARS])
+
+
 def _failure(content: str) -> ToolResult:
     return ToolResult(ok=False, content=content)
 
 
+def _location(loc: tuple[int | str, ...]) -> str:
+    return ".".join(str(part)[:MAX_NAME_CHARS] for part in loc) or "arguments"
+
+
 def _describe(error: ValidationError) -> str:
     details = error.errors(include_url=False, include_input=False, include_context=False)
-    return "; ".join(
-        f"{'.'.join(str(part) for part in item['loc']) or 'arguments'}: {item['msg']}"
-        for item in details
-    )
+    parts = (f"{_location(item['loc'])}: {item['msg']}" for item in details)
+    return "; ".join(parts)[:MAX_REASON_CHARS]
 
 
 class ToolRegistry:
@@ -57,10 +72,12 @@ class ToolRegistry:
 
     async def call(self, name: str, arguments_json: str, ctx: ToolContext) -> ToolResult:
         """Run one tool call. Always returns a result; the model sees only a short reason."""
-        bound = log.bind(run_id=str(ctx.run_id), tool_call_id=ctx.tool_call_id, tool=name)
+        bound = log.bind(
+            run_id=str(ctx.run_id), tool_call_id=ctx.tool_call_id, tool=_display_name(name)
+        )
         result, error = await self._run(name, arguments_json, ctx)
         if error is not None:
-            bound.error("tool_call", ok=False, exc_info=error)
+            bound.error("tool_call", ok=False, error_type=type(error).__name__, exc_info=error)
         elif result.ok:
             bound.info("tool_call", ok=True)
         else:
@@ -73,7 +90,7 @@ class ToolRegistry:
         try:
             definition = self.get(name)
         except UnknownTool:
-            return _failure(f"unknown tool: {name}"), None
+            return _failure(f"unknown tool: {_display_name(name)}"), None
         try:
             args = definition.args_model.model_validate_json(arguments_json)
         except ValidationError as error:
