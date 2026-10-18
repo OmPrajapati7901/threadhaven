@@ -15,7 +15,7 @@ card is implemented there, so `main` stays green.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | [P0-01](P0-01.md) | Scaffold the monorepo | M | Architect | — | 6–8 | Done |
 | 2 | [P0-02](P0-02.md) | Finish the agent rules and record the first decisions | S | Architect | P0-01 | 2 | Done |
-| 3 | [P0-23](P0-23.md) | Logging and telemetry wiring | M | Implementer | P0-01 | 2–3 | Ready |
+| 3 | [P0-23](P0-23.md) | Logging and telemetry wiring | M | Implementer | P0-01 | 2–3 | Done |
 | 4 | [P0-03](P0-03.md) | Health contract and deterministic OpenAPI export | M | Implementer | P0-01 | 3–4 | Ready |
 | 5 | [P0-04](P0-04.md) | Generate the TypeScript client and fail on drift | S | Junior | P0-03 | 2–3 | Draft |
 | 6 | [P0-08](P0-08.md) | Run state machine | S | Junior | P0-03 | 1–2 | Ready |
