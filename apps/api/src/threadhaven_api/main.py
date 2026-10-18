@@ -12,10 +12,13 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from threadhaven_api.auth.routes import router as auth_router
+from threadhaven_api.origin import OriginGuardMiddleware
 from threadhaven_contracts import HealthResponse
 from threadhaven_core.observability import configure_logging, configure_tracing
 from threadhaven_core.settings import Settings
 from threadhaven_db.engine import create_engine, database_url
+
+MAX_CONCURRENT_HASHES = 2  # argon2id uses ~64 MiB each; bound concurrent hashing
 
 router = APIRouter(prefix="/api/v1")
 
@@ -50,6 +53,8 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Threadhaven", lifespan=lifespan)
     app.state.clock = lambda: datetime.now(UTC)
+    app.state.hash_limit = asyncio.Semaphore(MAX_CONCURRENT_HASHES)
+    app.add_middleware(OriginGuardMiddleware, allowed_hosts=settings.allowed_hosts)
     if provider is not None:
         FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
 

@@ -54,6 +54,7 @@ async def setup(
             password=body.password,
             now=request.app.state.clock(),
             session_days=settings.session_days,
+            hash_limit=request.app.state.hash_limit,
         )
     except service.SetupAlreadyDoneError:
         raise HTTPException(status_code=409, detail="Setup is already done") from None
@@ -76,6 +77,7 @@ async def login(
             password=body.password,
             now=request.app.state.clock(),
             session_days=settings.session_days,
+            hash_limit=request.app.state.hash_limit,
         )
     except service.InvalidCredentialsError:
         raise HTTPException(status_code=401, detail="Wrong password") from None

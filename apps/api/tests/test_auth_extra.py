@@ -1,5 +1,6 @@
 """Auth branches the locked P0-07 tests do not reach."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
 
-from threadhaven_api.main import create_app
+from threadhaven_api.auth import service
+from threadhaven_api.main import MAX_CONCURRENT_HASHES, create_app
 from threadhaven_db.engine import create_engine, database_url
 
 DB_PACKAGE = Path(__file__).resolve().parents[3] / "packages" / "py" / "db"
@@ -143,3 +145,89 @@ async def test_the_cookie_is_secure_when_settings_say_so(
             response = await setup_owner(client)
 
     assert "secure" in response.headers["set-cookie"].lower().replace("samesite", "")
+
+
+SETUP_BODY = {"display_name": "Owner", "password": PASSWORD}
+
+
+async def test_a_foreign_origin_cannot_post(client: AsyncClient, data_dir: Path) -> None:
+    response = await client.post(
+        "/api/v1/auth/setup", json=SETUP_BODY, headers={"Origin": "https://evil.example"}
+    )
+
+    assert response.status_code == 403
+    assert (await client.get("/api/v1/auth/status")).json() == {"setup_required": True}
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["http://localhost:5173", "http://127.0.0.1:8000", "http://[::1]:5173", "http://localhost"],
+)
+async def test_a_local_origin_may_post(client: AsyncClient, origin: str) -> None:
+    response = await client.post("/api/v1/auth/setup", json=SETUP_BODY, headers={"Origin": origin})
+
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "null",
+        "https://localhost:5173",
+        "http://localhost.evil.example",
+        "http://[::1",
+        "http://127.0.0.1.evil.example",
+    ],
+)
+async def test_odd_origins_are_rejected(client: AsyncClient, origin: str) -> None:
+    response = await client.post("/api/v1/auth/setup", json=SETUP_BODY, headers={"Origin": origin})
+
+    assert response.status_code == 403
+
+
+async def test_a_post_without_origin_is_allowed(client: AsyncClient) -> None:
+    assert (await setup_owner(client)).status_code == 201
+
+
+async def test_a_foreign_origin_may_still_read(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/auth/status", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 200
+
+
+async def test_a_rebinding_host_is_rejected(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/auth/status", headers={"Host": "evil.example"})
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("host", ["localhost:8000", "127.0.0.1:8000", "[::1]:8000", "LOCALHOST"])
+async def test_local_hosts_are_accepted_with_any_port(client: AsyncClient, host: str) -> None:
+    response = await client.get("/api/v1/auth/status", headers={"Host": host})
+
+    assert response.status_code == 200
+
+
+async def test_setup_after_the_owner_exists_is_409_without_hashing(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await setup_owner(client)
+    calls: list[str] = []
+
+    class SpyHasher:
+        def hash(self, password: str) -> str:
+            calls.append(password)
+            return "x"
+
+    monkeypatch.setattr(service, "_HASHER", SpyHasher())
+
+    response = await setup_owner(client)
+
+    assert response.status_code == 409
+    assert calls == []
+
+
+async def test_hashing_is_limited_to_two_at_a_time(app: FastAPI) -> None:
+    limit = app.state.hash_limit
+    assert isinstance(limit, asyncio.Semaphore)
+    assert limit._value == MAX_CONCURRENT_HASHES

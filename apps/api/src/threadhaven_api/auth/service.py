@@ -86,11 +86,30 @@ async def has_owner(db: AsyncSession) -> bool:
     return count > 0
 
 
+async def _hash_password(limit: asyncio.Semaphore, password: str) -> str:
+    async with limit:
+        return await asyncio.to_thread(_HASHER.hash, password)
+
+
 async def setup_owner(
-    db: AsyncSession, *, display_name: str, password: str, now: datetime, session_days: int
+    db: AsyncSession,
+    *,
+    display_name: str,
+    password: str,
+    now: datetime,
+    session_days: int,
+    hash_limit: asyncio.Semaphore,
 ) -> IssuedSession:
-    """Create the owner, the "Personal" workspace and a first session; 409 if one exists."""
-    password_hash = await asyncio.to_thread(_HASHER.hash, password)
+    """Create the owner, the "Personal" workspace and a first session; 409 if one exists.
+
+    A cheap read rejects a second setup before any hashing; the recheck inside the write
+    transaction closes the race between two concurrent setups.
+    """
+    if await has_owner(db):
+        await db.rollback()
+        raise SetupAlreadyDoneError
+    await db.rollback()
+    password_hash = await _hash_password(hash_limit, password)
     await begin_write(db)
     if await has_owner(db):
         await db.rollback()
@@ -125,15 +144,21 @@ async def _read_owner(db: AsyncSession) -> _OwnerSnapshot | None:
     return snapshot
 
 
-async def _password_matches(password_hash: str, password: str) -> bool:
+async def _password_matches(limit: asyncio.Semaphore, password_hash: str, password: str) -> bool:
     try:
-        return await asyncio.to_thread(_HASHER.verify, password_hash, password)
+        async with limit:
+            return await asyncio.to_thread(_HASHER.verify, password_hash, password)
     except VerificationError, InvalidHashError:
         return False
 
 
 async def verify_login(
-    db: AsyncSession, *, password: str, now: datetime, session_days: int
+    db: AsyncSession,
+    *,
+    password: str,
+    now: datetime,
+    session_days: int,
+    hash_limit: asyncio.Semaphore,
 ) -> IssuedSession:
     """Check the password; record the outcome and lock after ten failures in a row."""
     snapshot = await _read_owner(db)
@@ -141,7 +166,7 @@ async def verify_login(
         raise InvalidCredentialsError
     if snapshot.locked_until is not None and snapshot.locked_until > now:
         raise LockedError(_retry_after(snapshot.locked_until, now))
-    matches = await _password_matches(snapshot.password_hash, password)
+    matches = await _password_matches(hash_limit, snapshot.password_hash, password)
     return await _record_outcome(db, snapshot.id, matches, now, session_days)
 
 
