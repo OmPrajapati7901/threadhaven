@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select, text, update
 from sqlalchemy import event as sa_event
+from sqlalchemy import select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -25,12 +25,17 @@ PASSWORD_HASH = "argon2-placeholder"  # noqa: S105 (a column value, not a creden
 
 
 @pytest.fixture
-async def engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+def migrated_url(tmp_path: Path) -> str:
     url = database_url(tmp_path)
     config = Config(str(DB_PACKAGE / "alembic.ini"))
     config.set_main_option("sqlalchemy.url", url)
     command.upgrade(config, "head")
-    engine = create_engine(url)
+    return url
+
+
+@pytest.fixture
+async def engine(migrated_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(migrated_url)
     yield engine
     await engine.dispose()
 
@@ -63,9 +68,7 @@ async def seeded(factory: async_sessionmaker[AsyncSession]) -> Seeded:
         ]
         session.add_all(conversations)
         await session.commit()
-        return Seeded(
-            workspaces[0].id, workspaces[1].id, conversations[0].id, conversations[1].id
-        )
+        return Seeded(workspaces[0].id, workspaces[1].id, conversations[0].id, conversations[1].id)
 
 
 async def test_a_scoped_session_lists_only_its_own_conversations(
@@ -157,7 +160,7 @@ class BeginWatcher:
         if not self.is_second():
             self.order.append("first committed")
 
-    async def __aenter__(self) -> "BeginWatcher":
+    async def __aenter__(self) -> BeginWatcher:
         for name, listener in self.listeners:
             sa_event.listen(self.target, name, listener)
         return self
