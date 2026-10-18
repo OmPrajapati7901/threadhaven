@@ -3,6 +3,7 @@
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
@@ -153,3 +154,25 @@ async def test_publish_never_raises_even_when_delivery_fails(
 
     assert isinstance(appended, UsageUpdated)
     assert [e.seq for e in await store.events_after(run_id, 0)] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("event_type", "fields"),
+    [
+        ("run.state_changed", {"from_state": None, "to_state": "running"}),
+        ("run.completed", {"outcome": "completed"}),
+    ],
+)
+async def test_append_rejects_events_that_only_transition_writes(
+    setup: tuple[RunStore, EventBus, uuid.UUID], event_type: str, fields: dict[str, Any]
+) -> None:
+    store, bus, conversation_id = setup
+    run_id = await store.create_run(conversation_id, {})
+    queue = bus.subscribe(run_id)
+
+    with pytest.raises(ValueError, match="transition"):
+        await store.append(run_id, event_type, fields)
+
+    assert await store.get_state(run_id) is RunState.QUEUED
+    assert [e.seq for e in await store.events_after(run_id, 0)] == [1]
+    assert queue.empty()

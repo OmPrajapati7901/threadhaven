@@ -29,6 +29,8 @@ from threadhaven_db.scoping import scoped_session
 
 CHECKPOINT_VERSION: Final = 1
 UNFINISHED: Final = (StepState.PENDING, StepState.RUNNING)
+# Run state changes only through transition(), which calls check_transition() and writes these.
+TRANSITION_ONLY: Final = frozenset({"run.state_changed", "run.completed"})
 
 
 class RunNotFound(LookupError):
@@ -83,6 +85,8 @@ class RunStore:
         fields: dict[str, Any],
         step_id: uuid.UUID | None = None,
     ) -> RunEvent:
+        if event_type in TRANSITION_ONLY:
+            raise ValueError(f"{event_type} is written only by RunStore.transition")
         async with scoped_session(self._factory, self._workspace_id, write=True) as session:
             await self._require_run(session, run_id)
             event = await self._append(session, run_id, event_type, fields, step_id)
