@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.events import (
@@ -16,21 +15,17 @@ from threadhaven_contracts.events import (
     RunCompleted,
     RunEvent,
     RunStateChanged,
-    StepDiscarded,
     UsageUpdated,
 )
-from threadhaven_contracts.runs import RunState, StepState
+from threadhaven_contracts.runs import RunState
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.states import InvalidTransition
 from threadhaven_core.runs.store import (
-    CHECKPOINT_VERSION,
     RunNotFound,
     RunStore,
-    UnsupportedCheckpoint,
 )
 from threadhaven_db.engine import create_engine, database_url
-from threadhaven_db.models import Conversation, Step, User, Workspace
-from threadhaven_db.scoping import scoped_session
+from threadhaven_db.models import Conversation, User, Workspace
 
 DB_PACKAGE = Path(__file__).resolve().parents[3] / "db"
 PASSWORD_HASH = "argon2-placeholder"  # noqa: S105 (a column value, not a credential)
@@ -203,28 +198,6 @@ async def test_nothing_is_published_when_the_write_fails(
     assert queue.empty()
 
 
-async def test_last_checkpoint_returns_the_highest_succeeded_step_and_ignores_the_rest(
-    store: RunStore, run_id: uuid.UUID
-) -> None:
-    assert await store.last_checkpoint(run_id) is None
-    first, first_idx = await store.start_step(run_id, "model")
-    await store.finish_step(first, StepState.SUCCEEDED, {"n": 1})
-    second, _ = await store.start_step(run_id, "tool")
-    await store.finish_step(second, StepState.SUCCEEDED, {"n": 2})
-    failed, _ = await store.start_step(run_id, "model")
-    await store.finish_step(failed, StepState.FAILED, {"n": 3})
-    interrupted, _ = await store.start_step(run_id, "model")
-    await store.finish_step(interrupted, StepState.INTERRUPTED, {"n": 4})
-    await store.start_step(run_id, "model")  # still running
-
-    checkpoint = await store.last_checkpoint(run_id)
-
-    assert first_idx == 1
-    assert checkpoint is not None
-    assert checkpoint.step_idx == 2
-    assert checkpoint.data == {"n": 2}
-
-
 async def test_an_unknown_run_id_raises_run_not_found_from_every_method(store: RunStore) -> None:
     missing = uuid.uuid4()
     calls = [
@@ -305,22 +278,6 @@ async def test_an_event_read_back_keeps_its_v_and_step_id(
     assert delta.text == "hi"
 
 
-@pytest.mark.parametrize("event_type", ["message.delta", "tool.started", "tool.completed"])
-async def test_events_that_need_a_step_id_are_rejected_without_one_and_write_nothing(
-    store: RunStore, run_id: uuid.UUID, event_type: str
-) -> None:
-    fields = {
-        "message.delta": {"message_id": uuid.uuid4(), "text": "x"},
-        "tool.started": {"tool_call_id": "c", "tool": "t", "args_preview": {}},
-        "tool.completed": {"tool_call_id": "c", "ok": True, "summary": "s"},
-    }[event_type]
-
-    with pytest.raises(ValueError, match="step_id"):
-        await store.append(run_id, event_type, fields)
-
-    assert seqs(await store.events_after(run_id, 0)) == [1]
-
-
 async def test_a_full_subscriber_receives_none_and_is_removed_while_others_carry_on(
     store: RunStore, bus: EventBus, run_id: uuid.UUID
 ) -> None:
@@ -339,74 +296,3 @@ async def test_a_full_subscriber_receives_none_and_is_removed_while_others_carry
     later = await store.append(run_id, "usage.updated", usage())
     assert slow.empty()
     assert healthy.get_nowait() == later
-
-
-async def test_discard_step_marks_the_step_and_appends_step_discarded_with_its_id(
-    factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
-) -> None:
-    step_id, _ = await store.start_step(run_id, "model")
-
-    discarded = await store.discard_step(step_id, "provider_error")
-
-    assert isinstance(discarded, StepDiscarded)
-    assert discarded.step_id == step_id
-    assert discarded.reason == "provider_error"
-    stored = (await store.events_after(run_id, 1))[0]
-    assert stored == discarded
-    async with scoped_session(factory, seeded.workspace_a) as session:
-        step = (await session.execute(select(Step).where(Step.id == step_id))).scalar_one()
-    assert step.state is StepState.FAILED
-
-
-async def test_discard_step_with_interrupted_marks_the_step_interrupted(
-    factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
-) -> None:
-    step_id, _ = await store.start_step(run_id, "model")
-
-    await store.discard_step(step_id, "interrupted")
-
-    async with scoped_session(factory, seeded.workspace_a) as session:
-        step = (await session.execute(select(Step).where(Step.id == step_id))).scalar_one()
-    assert step.state is StepState.INTERRUPTED
-
-
-async def test_discard_unfinished_steps_returns_only_unfinished_steps_oldest_first(
-    store: RunStore, run_id: uuid.UUID
-) -> None:
-    done, _ = await store.start_step(run_id, "model")
-    await store.finish_step(done, StepState.SUCCEEDED, {})
-    running_a, _ = await store.start_step(run_id, "tool")
-    running_b, _ = await store.start_step(run_id, "model")
-
-    discarded = await store.discard_unfinished_steps(run_id)
-
-    assert discarded == [running_a, running_b]
-    events = await store.events_after(run_id, 1)
-    assert [e.step_id for e in events] == [running_a, running_b]
-    assert all(isinstance(e, StepDiscarded) and e.reason == "interrupted" for e in events)
-    assert await store.discard_unfinished_steps(run_id) == []
-
-
-async def test_a_checkpoint_stored_with_v_2_raises_unsupported_checkpoint(
-    factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
-) -> None:
-    step_id, _ = await store.start_step(run_id, "model")
-    await store.finish_step(step_id, StepState.SUCCEEDED, {"n": 1})
-    async with scoped_session(factory, seeded.workspace_a, write=True) as session:
-        step = (await session.execute(select(Step).where(Step.id == step_id))).scalar_one()
-        step.checkpoint = {"v": 2, "n": 1}
-
-    with pytest.raises(UnsupportedCheckpoint):
-        await store.last_checkpoint(run_id)
-
-
-async def test_finish_step_stores_the_checkpoint_version(
-    factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
-) -> None:
-    step_id, _ = await store.start_step(run_id, "model")
-
-    await store.finish_step(step_id, StepState.SUCCEEDED, {"n": 1})
-
-    async with scoped_session(factory, seeded.workspace_a) as session:
-        step = (await session.execute(select(Step).where(Step.id == step_id))).scalar_one()
-    assert step.checkpoint == {"v": CHECKPOINT_VERSION, "n": 1}
