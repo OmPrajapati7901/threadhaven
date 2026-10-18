@@ -29,7 +29,7 @@ card is implemented there, so `main` stays green.
 | 14 | [P0-16](P0-16.md) | Tool registry, effect classes and `workspace.read_file` | M | Implementer | P0-09 | 5–6 | Done |
 | 15 | [P0-17](P0-17.md) | `kb.search` keyword tool over a folder | S | Junior | P0-16 | 3 | Done |
 | 16 | [P0-13](P0-13.md) | Run supervisor: leases, heartbeats and resume | L | Architect | P0-12, spike S4 | 8–10 | Ready |
-| 17 | [P0-14](P0-14.md) | Run event stream (SSE) with replay | M | Implementer | P0-07, P0-12 | 6–8 | Draft |
+| 17 | [P0-14](P0-14.md) | Run event stream (SSE) with replay | M | Implementer | P0-07, P0-12 | 6–8 | Done |
 | 18 | [P0-15](P0-15.md) | Run events in OpenAPI and the TypeScript client | M | Implementer | P0-04, P0-14 | 3–4 | Draft |
 | 19 | [P0-24](P0-24.md) | Conversations and runs API | M | Implementer | P0-07, P0-12, P0-13 | 4–6 | Draft |
 | 20 | [P0-18](P0-18.md) | Agent loop v0 | L | Architect | P0-11, P0-13, P0-16, P0-17, P0-24 | 11–15 | Draft |
