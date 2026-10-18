@@ -20,7 +20,7 @@ from threadhaven_db.engine import create_engine, database_url
 
 DB_PACKAGE = Path(__file__).resolve().parents[4] / "packages" / "py" / "db"
 PASSWORD = "correct horse battery"  # noqa: S105 (a test credential)
-WRONG = "not the password"  # noqa: S105
+WRONG = "not the password"
 MAX_FAILURES = 10
 LOCK_MINUTES = 15
 SESSION_DAYS = 7
@@ -118,7 +118,6 @@ async def test_second_setup_is_409(client: AsyncClient) -> None:
 async def test_login_with_the_wrong_password_is_401(client: AsyncClient) -> None:
     await setup_owner(client)
     client.cookies.clear()
-
     response = await login(client, WRONG)
 
     assert response.status_code == 401
@@ -156,7 +155,6 @@ async def test_retry_after_counts_down_while_locked(client: AsyncClient, clock: 
     for _ in range(MAX_FAILURES):
         await login(client, WRONG)
     clock.advance(timedelta(minutes=5))
-
     response = await login(client, PASSWORD)
 
     assert response.status_code == 423
@@ -242,7 +240,6 @@ async def test_the_session_table_never_contains_the_raw_token(
 ) -> None:
     await setup_owner(client)
     token = client.cookies["th_session"]
-
     stored = await rows(data_dir, "SELECT * FROM auth_sessions")
     hashes = await rows(data_dir, "SELECT token_hash FROM auth_sessions")
 
@@ -255,7 +252,6 @@ async def test_setup_creates_the_personal_workspace_owned_by_the_user(
     client: AsyncClient, data_dir: Path
 ) -> None:
     created = await setup_owner(client)
-
     workspaces = await rows(data_dir, "SELECT id, owner_user_id, name FROM workspaces")
 
     assert len(workspaces) == 1
@@ -270,7 +266,6 @@ async def test_logout_deletes_the_session_and_me_is_401(
 ) -> None:
     await setup_owner(client)
     token = client.cookies["th_session"]
-
     response = await client.post("/api/v1/auth/logout")
     client.cookies.set("th_session", token)
     replay = await client.get("/api/v1/auth/me")
@@ -302,4 +297,3 @@ async def test_the_request_session_holds_no_transaction_after_current_user(
     assert response.status_code == 200
     assert response.json() == {"workspace_id": created.json()["workspace_id"]}
     assert observed == [False]
-
