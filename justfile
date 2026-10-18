@@ -7,8 +7,12 @@ default:
     @just --list
 
 # Run the API (uvicorn on :8000) and the web app (Vite on :5173, proxying /api).
-dev:
+dev: migrate
     pnpm turbo run dev
+
+# Create or upgrade the local database at .data/threadhaven.db.
+migrate:
+    uv run alembic -c packages/py/db/alembic.ini upgrade head
 
 # Start the local telemetry viewer on demand.
 obs:
