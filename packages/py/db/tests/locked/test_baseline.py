@@ -127,7 +127,13 @@ async def test_deleting_a_conversation_deletes_its_messages_and_runs(engine: Asy
             )
         )
         await session.commit()
-        await session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+        await session.execute(
+            delete(Conversation)
+            .where(Conversation.id == conversation_id)
+            .execution_options(
+                allow_unscoped=True
+            )  # P0-06 guard: this test is deliberately unscoped
+        )
         await session.commit()
     async with AsyncSession(engine) as session:
         messages = (await session.execute(select(func.count()).select_from(Message))).scalar_one()
@@ -236,7 +242,11 @@ async def test_interleaved_write_sessions_get_distinct_seqs(engine: AsyncEngine)
     return at once, read the stale max and collide on UNIQUE(run_id, seq)."""
     workspace_id, _, run_id = await seed(engine)
     write_engine = engine.execution_options(**WRITE)
-    max_seq = select(func.coalesce(func.max(RunEvent.seq), 0)).where(RunEvent.run_id == run_id)
+    max_seq = (
+        select(func.coalesce(func.max(RunEvent.seq), 0))
+        .where(RunEvent.run_id == run_id)
+        .execution_options(allow_unscoped=True)  # P0-06 guard: this test is deliberately unscoped
+    )
     steps = Interleaving(engine)
 
     async def first() -> int:
