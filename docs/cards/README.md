@@ -24,7 +24,7 @@ card is implemented there, so `main` stays green.
 | 9 | [P0-07](P0-07.md) | Single-user setup, login and sessions | M | Implementer | P0-06 | 5–7 | Draft |
 | 10 | [P0-09](P0-09.md) | Model I/O contracts, adapter protocol and shared adapter tests | L | Architect | P0-03 | 4–6 | Done |
 | 11 | [P0-10](P0-10.md) | Scripted fake model adapter | S | Junior | P0-09 | 2–3 | Done |
-| 12 | [P0-11](P0-11.md) | OpenAI-compatible adapter (OmniRoute and Ollama) | M | Implementer | P0-09, P0-10 | 6–8 | Draft |
+| 12 | [P0-11](P0-11.md) | OpenAI-compatible adapter (OmniRoute and Ollama) | M | Implementer | P0-09, P0-10 | 6–8 | Done |
 | 13 | [P0-12](P0-12.md) | Run store: state, steps and the event log | M | Implementer | P0-06, P0-08 | 6–7 | Draft |
 | 14 | [P0-16](P0-16.md) | Tool registry, effect classes and `workspace.read_file` | M | Implementer | P0-09 | 5–6 | Done |
 | 15 | [P0-17](P0-17.md) | `kb.search` keyword tool over a folder | S | Junior | P0-16 | 3 | Done |
