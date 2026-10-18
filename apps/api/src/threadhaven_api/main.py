@@ -8,10 +8,12 @@ from importlib.metadata import version
 import structlog
 from fastapi import APIRouter, FastAPI
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from threadhaven_contracts import HealthResponse
 from threadhaven_core.observability import configure_logging, configure_tracing
 from threadhaven_core.settings import Settings
+from threadhaven_db.engine import create_engine, database_url
 
 router = APIRouter(prefix="/api/v1")
 
@@ -31,10 +33,13 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         close_logging = configure_logging(settings)
+        engine = create_engine(database_url(settings.data_dir))
+        app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
         try:
             yield
         finally:
             try:
+                await engine.dispose()
                 if provider is not None:
                     await asyncio.to_thread(provider.shutdown)
             finally:
