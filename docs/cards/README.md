@@ -22,7 +22,7 @@ card is implemented there, so `main` stays green.
 | 7 | [P0-05](P0-05.md) | Database models and Alembic baseline | M | Implementer | P0-03, P0-08 | 4–6 | Draft |
 | 8 | [P0-06](P0-06.md) | Workspace-scoped sessions and the API database dependency | M | Implementer | P0-05 | 4–5 | Draft |
 | 9 | [P0-07](P0-07.md) | Single-user setup, login and sessions | M | Implementer | P0-06 | 5–7 | Draft |
-| 10 | [P0-09](P0-09.md) | Model I/O contracts, adapter protocol and shared adapter tests | L | Architect | P0-03 | 4–6 | Ready |
+| 10 | [P0-09](P0-09.md) | Model I/O contracts, adapter protocol and shared adapter tests | L | Architect | P0-03 | 4–6 | Done |
 | 11 | [P0-10](P0-10.md) | Scripted fake model adapter | S | Junior | P0-09 | 2–3 | Draft |
 | 12 | [P0-11](P0-11.md) | OpenAI-compatible adapter (OmniRoute and Ollama) | M | Implementer | P0-09, P0-10 | 6–8 | Draft |
 | 13 | [P0-12](P0-12.md) | Run store: state, steps and the event log | M | Implementer | P0-06, P0-08 | 6–7 | Draft |
