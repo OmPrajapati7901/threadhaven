@@ -25,6 +25,7 @@ check:
     uv run python scripts/check_ts_deps.py
     uv run python scripts/sync_agents.py --check
     uv run pytest
+    just check-drift
     pnpm biome ci .
     pnpm turbo run typecheck test
     scripts/check_card_log.sh
@@ -51,5 +52,14 @@ sync-agents:
     uv run python scripts/sync_agents.py
 
 # Regenerate schemas/openapi.json and the TypeScript client.
+# Biome formats the export (biome ci checks it); the generator formats the client via postProcess.
 gen:
-    @echo "added by P0-04"
+    uv run python -m threadhaven_api.openapi > schemas/openapi.json
+    pnpm biome format --write schemas/openapi.json
+    pnpm --filter @threadhaven/api-client gen
+
+# Fail when schemas/openapi.json or the generated client differs from a fresh `just gen`.
+check-drift:
+    just gen
+    git diff --exit-code -- schemas packages/ts/api-client/src/gen
+    test -z "$(git status --porcelain -- schemas packages/ts/api-client/src/gen)"
