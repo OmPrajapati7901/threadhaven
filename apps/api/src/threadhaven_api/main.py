@@ -3,13 +3,24 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from importlib.metadata import version
 
 import structlog
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
+from threadhaven_contracts import HealthResponse
 from threadhaven_core.observability import configure_logging, configure_tracing
 from threadhaven_core.settings import Settings
+
+router = APIRouter(prefix="/api/v1")
+
+
+@router.get("/health", response_model=HealthResponse, operation_id="getHealth")
+async def get_health() -> HealthResponse:
+    """Report that the API is up and which version is running."""
+    structlog.get_logger().info("health", path="/api/v1/health", status_code=200)
+    return HealthResponse(status="ok", version=version("threadhaven-api"))
 
 
 def create_app() -> FastAPI:
@@ -33,11 +44,7 @@ def create_app() -> FastAPI:
     if provider is not None:
         FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
 
-    # P0-03 replaces this with a router and the HealthResponse contract.
-    @app.get("/api/v1/health")
-    async def get_health() -> dict[str, str]:
-        structlog.get_logger().info("health", path="/api/v1/health", status_code=200)
-        return {"status": "ok"}
+    app.include_router(router)
 
     return app
 
