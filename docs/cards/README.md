@@ -18,7 +18,7 @@ card is implemented there, so `main` stays green.
 | 3 | [P0-23](P0-23.md) | Logging and telemetry wiring | M | Implementer | P0-01 | 2–3 | Done |
 | 4 | [P0-03](P0-03.md) | Health contract and deterministic OpenAPI export | M | Implementer | P0-01 | 3–4 | Done |
 | 5 | [P0-04](P0-04.md) | Generate the TypeScript client and fail on drift | S | Junior | P0-03 | 2–3 | Draft |
-| 6 | [P0-08](P0-08.md) | Run state machine | S | Junior | P0-03 | 1–2 | Ready |
+| 6 | [P0-08](P0-08.md) | Run state machine | S | Junior | P0-03 | 1–2 | Done |
 | 7 | [P0-05](P0-05.md) | Database models and Alembic baseline | M | Implementer | P0-03, P0-08 | 4–6 | Draft |
 | 8 | [P0-06](P0-06.md) | Workspace-scoped sessions and the API database dependency | M | Implementer | P0-05 | 4–5 | Draft |
 | 9 | [P0-07](P0-07.md) | Single-user setup, login and sessions | M | Implementer | P0-06 | 5–7 | Draft |
