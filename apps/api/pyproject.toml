@@ -14,6 +14,7 @@ dependencies = [
   "uvicorn[standard]>=0.54.0",
   "keyring>=25.7.0",
   "argon2-cffi>=25.1.0",
+  "sse-starlette>=3.5.0",
 ]
 
 [build-system]

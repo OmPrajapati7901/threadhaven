@@ -13,8 +13,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from threadhaven_api.auth.routes import router as auth_router
 from threadhaven_api.origin import OriginGuardMiddleware
+from threadhaven_api.runs.stream import router as stream_router
 from threadhaven_contracts import HealthResponse
 from threadhaven_core.observability import configure_logging, configure_tracing
+from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.settings import Settings
 from threadhaven_db.engine import create_engine, database_url
 
@@ -53,6 +55,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Threadhaven", lifespan=lifespan)
     app.state.clock = lambda: datetime.now(UTC)
+    app.state.event_bus = EventBus()
     app.state.hash_limit = asyncio.Semaphore(MAX_CONCURRENT_HASHES)
     app.add_middleware(OriginGuardMiddleware, allowed_hosts=settings.allowed_hosts)
     if provider is not None:
@@ -60,6 +63,7 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(auth_router)
+    app.include_router(stream_router)
 
     return app
 
