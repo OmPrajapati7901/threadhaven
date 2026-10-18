@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Model provider adapters (OpenAI-compatible and fake)."
 requires-python = ">=3.14"
 dependencies = [
+  "httpx>=0.28.1",
+  "openai>=2.54.0,<3",
   "threadhaven-contracts",
   "threadhaven-core",
 ]

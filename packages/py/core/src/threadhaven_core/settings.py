@@ -1,6 +1,7 @@
 """Runtime settings loaded from THREADHAVEN_* environment variables."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,3 +14,9 @@ class Settings(BaseSettings):
     kb_dir: Path = Path(".data/kb")
     log_level: str = "INFO"
     otlp_endpoint: str | None = None
+    model_provider: Literal["openai_compat", "fake"] = "openai_compat"
+    model_base_url: str = "http://localhost:11434/v1"  # Ollama; OmniRoute: :20128/v1
+    model_name: str = ""  # must be pinned, never "auto"
+    model_data_boundary: Literal["local", "plan", "free-tier", "paid-api"] = "local"
+    model_key_ref: str | None = None  # "service/username" in the macOS Keychain
+    fake_script: Path | None = None  # used when model_provider == "fake"
