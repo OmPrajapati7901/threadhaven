@@ -10,6 +10,11 @@ default:
 dev:
     pnpm turbo run dev
 
+# Start the local telemetry viewer on demand.
+obs:
+    docker run --rm -d --name th-aspire -p 18888:18888 -p 4317:18889 -p 4318:18890 mcr.microsoft.com/dotnet/aspire-dashboard:13.6.1
+    @echo "UI: http://localhost:18888  then run: THREADHAVEN_OTLP_ENDPOINT=http://localhost:4318 just dev"
+
 # Lint, format check, typecheck, import layers, size limits, tests, and the card log row.
 check:
     uv run ruff check .
