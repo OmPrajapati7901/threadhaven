@@ -8,9 +8,11 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from threadhaven_contracts.budget import ConnectionLabel
 from threadhaven_contracts.events import FileCitation
 from threadhaven_contracts.model_io import ChatMessage, ToolCall, ToolSchema
 from threadhaven_contracts.tools import ToolResult
+from threadhaven_core.budget.guard import BudgetGuard
 from threadhaven_core.interfaces.model import ModelAdapter
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.tools.registry import ToolRegistry
@@ -19,6 +21,8 @@ from threadhaven_core.tools.registry import ToolRegistry
 @dataclass(frozen=True)
 class RunContext:
     run_id: uuid.UUID
+    guard: BudgetGuard
+    connection_label: ConnectionLabel
     store: RunStore
     cancel: asyncio.Event
     adapter: ModelAdapter

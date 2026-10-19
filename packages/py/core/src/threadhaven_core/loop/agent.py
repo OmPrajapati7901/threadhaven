@@ -16,8 +16,10 @@ from typing import Final, Literal
 
 import structlog
 
+from threadhaven_contracts.budget import ConnectionLabel
 from threadhaven_contracts.model_io import ChatMessage
 from threadhaven_contracts.runs import RunState
+from threadhaven_core.budget.guard import BudgetExceeded, BudgetGuard
 from threadhaven_core.interfaces.model import ModelAdapter
 from threadhaven_core.loop.context import RunContext, Transcript
 from threadhaven_core.loop.history import InvalidHistory, unanswered_calls, validate_history
@@ -33,6 +35,8 @@ MAX_STEPS_TEXT: Final = (
     "I stopped before finishing: this question needed more steps than I may take."
 )
 
+BUDGET_TEXT: Final = "I stopped before finishing: this run reached its budget."
+
 type Category = Literal["provider", "internal"]
 
 
@@ -42,6 +46,7 @@ class LoopConfig:
     tool_names: tuple[str, ...] = ("kb.search", "workspace.read_file")
     max_steps: int = 8  # model calls per run
     max_output_tokens: int = 1024
+    connection_label: ConnectionLabel = "local"
     provider_retries: int = 3  # jittered backoff 1 s, 2 s, 4 s on retryable ProviderError
 
 
@@ -78,6 +83,11 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             await store.discard_unfinished_steps(run_id)
             if not await self._start(store, run_id):
                 return
+            budget = await store.load_budget(run_id)
+            used = await store.tokens_used(run_id)
+            guard = BudgetGuard(
+                budget, clock=self._clock, started_at=self._clock(), tokens_used=used
+            )
             if resume is not None:
                 transcript = Transcript.from_checkpoint(resume.data)
             else:
@@ -85,7 +95,7 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
                 transcript = Transcript(
                     [ChatMessage(role="system", content=SYSTEM_PROMPT), *history]
                 )
-            await self._drive(self._context(store, run_id, cancel), transcript)
+            await self._drive(self._context(store, run_id, cancel, guard), transcript)
 
     async def _start(self, store: RunStore, run_id: uuid.UUID) -> bool:
         """Move a queued run to running; a running run (resumed after a crash) continues."""
@@ -98,9 +108,13 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
         log.info("loop.not_started", state=state.value)
         return False
 
-    def _context(self, store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> RunContext:
+    def _context(
+        self, store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event, guard: BudgetGuard
+    ) -> RunContext:
         return RunContext(
             run_id=run_id,
+            guard=guard,
+            connection_label=self._config.connection_label,
             store=store,
             cancel=cancel,
             adapter=self._adapter,
@@ -136,6 +150,8 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             outcome = await model_step(ctx, transcript)
             if outcome.status == "cancelled":
                 return None
+            if outcome.exceeded is not None:
+                return await self._stop_at_budget(ctx, transcript, outcome.exceeded)
             if outcome.error is not None:
                 error = outcome.error
                 return await self._fail(ctx, "provider", error.message, error.retryable)
@@ -172,6 +188,24 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
         )
         partial = next(m.content for m in reversed(transcript.messages) if m.role == "assistant")
         await self._finish(ctx, transcript, None, partial.strip() or MAX_STEPS_TEXT)
+
+    async def _stop_at_budget(
+        self, ctx: RunContext, transcript: Transcript, exceeded: BudgetExceeded
+    ) -> None:
+        log.warning("loop.budget", limit=exceeded.limit)
+        fields = {"category": "budget", "message": str(exceeded), "retryable": False}
+        await ctx.store.append(ctx.run_id, "error", fields)
+        partial = next(
+            (m.content for m in reversed(transcript.messages) if m.role == "assistant"), ""
+        )
+        partial = partial.strip() or BUDGET_TEXT
+        await ctx.store.complete_run(
+            ctx.run_id,
+            text=partial,
+            citations=transcript.citations(partial),
+            outcome="failed",
+            step_id=None,
+        )
 
     async def _fail(
         self, ctx: RunContext, category: Category, message: str, retryable: bool

@@ -1,9 +1,4 @@
-"""The run store: run state, steps with checkpoints, and the append-only event log.
-
-Each write method opens one write session (BEGIN IMMEDIATE) and delegates to a private helper
-that takes the session, so a later method can combine several writes in one transaction. Events
-reach the bus only after the transaction commits.
-"""
+"""Run transactions and the event log; publish events only after their write commits."""
 
 import uuid
 from collections.abc import Sequence
@@ -12,16 +7,18 @@ from typing import Any, Final, Literal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from threadhaven_contracts.budget import ConnectionLabel, RunBudget
 from threadhaven_contracts.events import FileCitation, RunEvent, RunStateChanged, StepDiscarded
-from threadhaven_contracts.model_io import ChatMessage
+from threadhaven_contracts.model_io import ChatMessage, Usage
 from threadhaven_contracts.runs import RunState, StepState
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.rows import CHECKPOINT_VERSION as CHECKPOINT_VERSION
 from threadhaven_core.runs.rows import Checkpoint as Checkpoint
 from threadhaven_core.runs.rows import UnsupportedCheckpoint as UnsupportedCheckpoint
-from threadhaven_core.runs.rows import build_event, decode_checkpoint, event_from_row, event_to_row
+from threadhaven_core.runs.rows import decode_checkpoint, event_from_row
 from threadhaven_core.runs.states import TERMINAL, check_transition
 from threadhaven_core.runs.transcript import history_for, save_answer
+from threadhaven_core.runs.usage import append_event, save_usage, sum_tokens
 from threadhaven_db.base import utc_now
 from threadhaven_db.models import Conversation, Run, Step
 from threadhaven_db.models import RunEvent as RunEventRow
@@ -50,8 +47,6 @@ class RunStore:
         self._factory = factory
         self._workspace_id = workspace_id
         self._bus = bus
-
-    # -- public write methods: one write transaction each, publish after commit --
 
     async def create_run(self, conversation_id: uuid.UUID, budget: dict[str, Any]) -> uuid.UUID:
         async with scoped_session(self._factory, self._workspace_id, write=True) as session:
@@ -165,10 +160,35 @@ class RunStore:
             _, events = await self._transition(session, run_id, target, None)
         self._publish_all([done, *events])
 
-    # -- public read methods: default session --
+    async def record_usage(
+        self,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID | None,
+        usage: Usage,
+        *,
+        connection_label: ConnectionLabel,
+        model_name: str,
+        latency_ms: int,
+        tokens_remaining: int,
+    ) -> None:
+        async with scoped_session(self._factory, self._workspace_id, write=True) as session:
+            run = await self._require_run(session, run_id)
+            await save_usage(session, run, step_id, usage, connection_label, model_name, latency_ms)
+            fields = {"tokens_in": usage.input_tokens, "tokens_out": usage.output_tokens}
+            fields["tokens_remaining"] = tokens_remaining
+            event = await self._append(session, run_id, "usage.updated", fields, step_id)
+        self._bus.publish(event)
+
+    async def load_budget(self, run_id: uuid.UUID) -> RunBudget:
+        async with scoped_session(self._factory, self._workspace_id) as session:
+            return RunBudget.model_validate((await self._require_run(session, run_id)).budget)
+
+    async def tokens_used(self, run_id: uuid.UUID) -> int:
+        async with scoped_session(self._factory, self._workspace_id) as session:
+            await self._require_run(session, run_id)
+            return await sum_tokens(session, run_id)
 
     async def load_history(self, run_id: uuid.UUID) -> list[ChatMessage]:
-        """The run's conversation messages up to and including this run's user message."""
         async with scoped_session(self._factory, self._workspace_id) as session:
             return await history_for(session, await self._require_run(session, run_id))
 
@@ -201,8 +221,6 @@ class RunStore:
     async def get_state(self, run_id: uuid.UUID) -> RunState:
         async with scoped_session(self._factory, self._workspace_id) as session:
             return (await self._require_run(session, run_id)).state
-
-    # -- private helpers that take the session --
 
     async def _create_run(
         self, session: AsyncSession, conversation_id: uuid.UUID, budget: dict[str, Any]
@@ -238,11 +256,10 @@ class RunStore:
         assert isinstance(changed, RunStateChanged)  # noqa: S101 (narrowing for the type checker)
         events: list[RunEvent] = [changed]
         if target in TERMINAL:
-            events.append(
-                await self._append(
-                    session, run_id, "run.completed", {"outcome": target.value}, None
-                )
+            completed = await self._append(
+                session, run_id, "run.completed", {"outcome": target.value}, None
             )
+            events.append(completed)
         return changed, events
 
     async def _append(
@@ -253,13 +270,7 @@ class RunStore:
         fields: dict[str, Any],
         step_id: uuid.UUID | None,
     ) -> RunEvent:
-        highest = await session.scalar(
-            select(func.max(RunEventRow.seq)).where(RunEventRow.run_id == run_id)
-        )
-        event = build_event(run_id, (highest or 0) + 1, utc_now(), event_type, fields, step_id)
-        session.add(event_to_row(event, self._workspace_id))
-        await session.flush()
-        return event
+        return await append_event(session, self._workspace_id, run_id, event_type, fields, step_id)
 
     async def _discard_step(
         self, session: AsyncSession, step: Step, reason: Literal["provider_error", "interrupted"]

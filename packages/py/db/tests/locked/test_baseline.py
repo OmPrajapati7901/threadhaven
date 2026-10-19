@@ -87,10 +87,17 @@ def event(workspace_id: uuid.UUID, run_id: uuid.UUID, seq: int) -> RunEvent:
     return RunEvent(workspace_id=workspace_id, run_id=run_id, seq=seq, v=1, type="t", payload={})
 
 
-async def test_upgrade_creates_the_eight_tables(engine: AsyncEngine) -> None:
+async def test_upgrade_creates_the_eight_tables(tmp_path: Path) -> None:
+    # Pinned to the baseline revision (amended in P0-21): later revisions add their own tables.
+    url = database_url(tmp_path)
+    config = Config(str(DB_PACKAGE / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", url)
+    await asyncio.to_thread(command.upgrade, config, "0001")
+    engine = create_engine(url)
     async with engine.connect() as conn:
         rows = await conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))
         names = {row[0] for row in rows}
+    await engine.dispose()
     assert names - {"alembic_version"} == TABLES
 
 

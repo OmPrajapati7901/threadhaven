@@ -5,6 +5,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
@@ -82,7 +83,7 @@ class Env:
     def store(self) -> RunStore:
         return RunStore(self.factory, self.workspace_id, self.bus)
 
-    async def run(self, adapter: ScriptedAdapter, sleep: Sleep, **config: int) -> uuid.UUID:
+    async def run(self, adapter: ScriptedAdapter, sleep: Sleep, **config: Any) -> uuid.UUID:  # noqa: ANN401 (heterogeneous LoopConfig keyword forwarding)
         async with scoped_session(self.factory, self.workspace_id, write=True) as session:
             await MessageRepo(session).append(self.conversation_id, "user", "Question?")
         run_id = await self.store().create_run(self.conversation_id, {})

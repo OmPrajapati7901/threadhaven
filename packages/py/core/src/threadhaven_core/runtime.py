@@ -40,9 +40,13 @@ def assemble(
     def store_for(workspace_id: uuid.UUID) -> RunStore:
         return RunStore(session_factory, workspace_id, bus)
 
-    config = LoopConfig(model=settings.model_name)
+    config = LoopConfig(model=settings.model_name, connection_label=settings.model_data_boundary)
     if tool_names is not None:
-        config = LoopConfig(model=settings.model_name, tool_names=tool_names)
+        config = LoopConfig(
+            model=settings.model_name,
+            tool_names=tool_names,
+            connection_label=settings.model_data_boundary,
+        )
     loop = AgentLoop(
         adapter=adapter,
         registry=registry,

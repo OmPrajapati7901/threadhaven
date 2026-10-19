@@ -5,6 +5,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
@@ -65,7 +66,7 @@ class World:
     async def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
 
-    def loop(self, adapter: ScriptedAdapter, **config: int) -> AgentLoop:
+    def loop(self, adapter: ScriptedAdapter, **config: Any) -> AgentLoop:  # noqa: ANN401 (heterogeneous LoopConfig keyword forwarding)
         return AgentLoop(
             adapter=adapter,
             registry=self.registry,

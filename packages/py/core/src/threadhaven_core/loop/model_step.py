@@ -27,6 +27,7 @@ from threadhaven_contracts.model_io import (
     Usage,
 )
 from threadhaven_contracts.runs import StepState
+from threadhaven_core.budget.guard import BudgetExceeded, estimate_tokens
 from threadhaven_core.loop.coalesce import DeltaCoalescer
 from threadhaven_core.loop.context import RunContext, Transcript
 
@@ -35,14 +36,13 @@ BACKOFF_JITTER: Final = 0.5  # up to 50 % added, so concurrent runs do not retry
 
 log = structlog.get_logger(__name__)
 
-type Status = Literal["ok", "cancelled", "failed"]
-
 
 @dataclass(frozen=True)
 class ModelOutcome:
-    status: Status
+    status: Literal["ok", "cancelled", "failed", "budget"]
     step_id: uuid.UUID | None = None  # the step that produced the assistant message
     error: ProviderError | None = None  # set when status is "failed"
+    exceeded: BudgetExceeded | None = None
 
 
 @dataclass
@@ -68,9 +68,25 @@ async def model_step(ctx: RunContext, transcript: Transcript) -> ModelOutcome:
     for attempt in range(ctx.provider_retries + 1):
         if ctx.cancel.is_set():
             return ModelOutcome("cancelled")
+        request = ModelRequest(
+            model=ctx.model,
+            messages=list(transcript.messages),
+            tools=ctx.tools,
+            max_output_tokens=ctx.max_output_tokens,
+        )
+        try:
+            ctx.guard.check_before_call(
+                prompt_tokens=estimate_tokens(
+                    request.model_dump_json(include={"messages", "tools"})
+                ),
+                max_output_tokens=ctx.max_output_tokens,
+                steps_used=transcript.model_turns(),
+            )
+        except BudgetExceeded as exc:
+            return ModelOutcome("budget", exceeded=exc)
         step_id, _ = await ctx.store.start_step(ctx.run_id, "model")
         with structlog.contextvars.bound_contextvars(step_id=str(step_id)):
-            turn = await _stream(ctx, transcript, step_id)
+            turn = await _stream(ctx, request, step_id)
         if turn.cancelled:
             await ctx.store.discard_step(step_id, "interrupted")
             return ModelOutcome("cancelled")
@@ -97,14 +113,7 @@ async def _backoff(ctx: RunContext, delay_s: float) -> None:
         await asyncio.gather(sleeper, canceller, return_exceptions=True)
 
 
-async def _stream(ctx: RunContext, transcript: Transcript, step_id: uuid.UUID) -> _Turn:
-    request = ModelRequest(
-        model=ctx.model,
-        messages=list(transcript.messages),
-        tools=ctx.tools,
-        max_output_tokens=ctx.max_output_tokens,
-    )
-
+async def _stream(ctx: RunContext, request: ModelRequest, step_id: uuid.UUID) -> _Turn:
     async def flush(text: str) -> None:
         fields = {"message_id": step_id, "text": text}
         await ctx.store.append(ctx.run_id, "message.delta", fields, step_id)
@@ -117,13 +126,26 @@ async def _stream(ctx: RunContext, transcript: Transcript, step_id: uuid.UUID) -
         async for event in stream:
             if ctx.cancel.is_set():
                 turn.cancelled = True
-                break
+                if isinstance(event, (TextDelta, ToolCallReady)):
+                    continue
             await _apply(turn, event, coalescer)
     finally:
         if isinstance(stream, AsyncGenerator):
             await stream.aclose()
     await coalescer.close()
-    _log_call(ctx, turn, latency_ms=round((ctx.clock() - started) * 1000))
+    latency_ms = round((ctx.clock() - started) * 1000)
+    _log_call(ctx, turn, latency_ms=latency_ms)
+    if turn.usage is not None:
+        ctx.guard.record(turn.usage)
+        await ctx.store.record_usage(
+            ctx.run_id,
+            step_id,
+            turn.usage,
+            connection_label=ctx.connection_label,
+            model_name=ctx.model,
+            latency_ms=latency_ms,
+            tokens_remaining=ctx.guard.tokens_remaining,
+        )
     return turn
 
 
@@ -138,7 +160,7 @@ async def _apply(turn: _Turn, event: ModelEvent, coalescer: DeltaCoalescer) -> N
             turn.usage = event
         case Finished(reason=reason):
             turn.finish = reason
-            turn.cancelled = reason == "cancelled"
+            turn.cancelled = turn.cancelled or reason == "cancelled"
         case ProviderError():
             turn.error = event
 
