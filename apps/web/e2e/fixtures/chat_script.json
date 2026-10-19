@@ -1,0 +1,98 @@
+{
+  "turns": [
+    [
+      {
+        "type": "tool_call",
+        "call": {
+          "id": "call_1",
+          "name": "kb.search",
+          "arguments_json": "{\"query\": \"lease renewal date\"}"
+        }
+      },
+      {
+        "type": "usage",
+        "input_tokens": 40,
+        "output_tokens": 9
+      },
+      {
+        "type": "finished",
+        "reason": "tool_calls"
+      }
+    ],
+    [
+      {
+        "type": "text_delta",
+        "text": "Your "
+      },
+      {
+        "type": "text_delta",
+        "text": "lease "
+      },
+      {
+        "type": "text_delta",
+        "text": "renews "
+      },
+      {
+        "type": "text_delta",
+        "text": "on "
+      },
+      {
+        "type": "text_delta",
+        "text": "1 "
+      },
+      {
+        "type": "text_delta",
+        "text": "March; "
+      },
+      {
+        "type": "text_delta",
+        "text": "the "
+      },
+      {
+        "type": "text_delta",
+        "text": "landlord "
+      },
+      {
+        "type": "text_delta",
+        "text": "sends "
+      },
+      {
+        "type": "text_delta",
+        "text": "notice "
+      },
+      {
+        "type": "text_delta",
+        "text": "sixty "
+      },
+      {
+        "type": "text_delta",
+        "text": "days "
+      },
+      {
+        "type": "text_delta",
+        "text": "before. "
+      },
+      {
+        "type": "text_delta",
+        "text": "See "
+      },
+      {
+        "type": "text_delta",
+        "text": "leases"
+      },
+      {
+        "type": "text_delta",
+        "text": ".md."
+      },
+      {
+        "type": "usage",
+        "input_tokens": 120,
+        "output_tokens": 16
+      },
+      {
+        "type": "finished",
+        "reason": "stop"
+      }
+    ]
+  ]
+}
