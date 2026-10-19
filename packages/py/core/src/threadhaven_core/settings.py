@@ -23,3 +23,5 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     session_days: int = 7
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "[::1]", "test"]
+    lease_seconds: int = 30  # a run's lease lasts this long without a heartbeat
+    heartbeat_seconds: int = 5  # the supervisor extends each lease this often
