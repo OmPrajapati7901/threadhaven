@@ -1,9 +1,14 @@
-"""Runtime settings loaded from THREADHAVEN_* environment variables."""
+"""Runtime settings loaded from THREADHAVEN_* environment variables (and, in the app, `.env`)."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Read by the app's entry points only, so tests never pick up a developer's file. Real environment
+# variables win over the file.
+ENV_FILE: Final = Path(".env")
 
 
 class Settings(BaseSettings):
@@ -19,6 +24,9 @@ class Settings(BaseSettings):
     model_name: str = ""  # must be pinned, never "auto"
     model_data_boundary: Literal["local", "plan", "free-tier", "paid-api"] = "local"
     model_key_ref: str | None = None  # "service/username" in the macOS Keychain
+    # Development fallback when model_key_ref is unset, e.g. from a git-ignored .env file.
+    # The Keychain ref wins; the value is masked in repr and never logged.
+    model_api_key: SecretStr | None = None
     fake_script: Path | None = None  # used when model_provider == "fake"
     fake_delay_s: float = 0.0
     cookie_secure: bool = False

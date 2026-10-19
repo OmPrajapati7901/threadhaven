@@ -25,7 +25,7 @@ from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.runs.supervisor import RunSupervisor
 from threadhaven_core.runtime import assemble
-from threadhaven_core.settings import Settings
+from threadhaven_core.settings import ENV_FILE, Settings
 from threadhaven_core.tools.registry import ToolRegistry
 from threadhaven_db.engine import create_engine, database_url
 from threadhaven_tools.kb_search import KeywordIndex, make_kb_search
@@ -106,7 +106,7 @@ def reset_runtime(app: FastAPI) -> None:
 
 def create_app() -> FastAPI:
     """Build the API with every route registered."""
-    settings = Settings()
+    settings = Settings(_env_file=ENV_FILE)  # pyright: ignore[reportCallIssue]
     provider = configure_tracing(settings)
 
     @asynccontextmanager
