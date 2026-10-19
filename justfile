@@ -46,6 +46,21 @@ test pkg:
       pnpm --filter "{{ pkg }}" --fail-if-no-match test
     fi
 
+# Browser tests: a fresh migrated data dir, the API with the scripted fake model, Vite, Chromium.
+e2e:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    data_dir="$(mktemp -d)"
+    trap 'rm -rf "$data_dir"' EXIT
+    export THREADHAVEN_DATA_DIR="$data_dir/.data"
+    export THREADHAVEN_MODEL_PROVIDER=fake
+    export THREADHAVEN_FAKE_SCRIPT="$PWD/packages/py/providers/tests/fixtures/fake_script.json"
+    # alembic's env.py always migrates ./.data, so run it from inside the temp dir.
+    repo="$PWD"
+    (cd "$data_dir" && uv run --project "$repo" alembic -c "$repo/packages/py/db/alembic.ini" upgrade head)
+    pnpm --filter @threadhaven/web exec playwright install chromium
+    pnpm --filter @threadhaven/web e2e
+
 # Format Python and TypeScript sources in place.
 fmt:
     uv run ruff format .
