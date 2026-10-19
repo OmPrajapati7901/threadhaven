@@ -212,7 +212,7 @@ async def test_a_stream_failing_mid_answer_is_discarded_and_the_answer_saved_onc
     store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
 ) -> None:
     run_id = await new_run()
-    broken = [
+    broken: list[ModelEvent] = [
         TextDelta(text="The renewal "),
         TextDelta(text="is in"),
         ProviderError(kind="server", retryable=True, message="upstream reset"),
