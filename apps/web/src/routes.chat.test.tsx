@@ -138,3 +138,21 @@ it("resets the selected run and question when changing conversation", async () =
   expect(await screen.findByLabelText("Message")).toBeEnabled();
   expect(FakeSource.instances[0]?.close).toHaveBeenCalledOnce();
 });
+
+it("re-enables the input when the run reaches a terminal state without run.completed", async () => {
+  stubApi(routes("running"));
+  renderApp("/c/c");
+  expect(await screen.findByLabelText("Message")).toBeDisabled();
+  const source = FakeSource.instances[0] as FakeSource;
+  act(() =>
+    source.frame("run.state_changed", {
+      seq: 1,
+      from_state: "running",
+      to_state: "completed_with_warnings",
+    }),
+  );
+  await waitFor(() => expect(screen.getByLabelText("Message")).toBeEnabled());
+  expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent(
+    "Run completed with warnings",
+  );
+});

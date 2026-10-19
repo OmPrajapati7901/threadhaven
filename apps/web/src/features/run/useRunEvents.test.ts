@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initialTimeline } from "./timeline.ts";
 import { useRunEvents } from "./useRunEvents.ts";
@@ -102,4 +103,14 @@ it("closes the active source on unmount before completion and ignores later fram
   expect(source.close).toHaveBeenCalledOnce();
   act(() => source.frame(event.type, { ...event, seq: 2 }));
   expect(result.current.lastSeq).toBe(1);
+});
+
+it("keeps one live source under StrictMode double mounting", () => {
+  const { result } = renderHook(() => useRunEvents("r"), { wrapper: StrictMode });
+  const live = FakeSource.instances.filter((source) => source.close.mock.calls.length === 0);
+  expect(live).toHaveLength(1);
+  for (const source of FakeSource.instances) {
+    act(() => source.frame(event.type, event));
+  }
+  expect(result.current.items).toHaveLength(1);
 });
