@@ -1,0 +1,153 @@
+{
+  "turns": [
+    [
+      {
+        "type": "tool_call",
+        "call": {
+          "id": "effect_1",
+          "name": "fake.effect",
+          "arguments_json": "{\"label\": \"effect 1\"}"
+        }
+      },
+      {
+        "type": "usage",
+        "input_tokens": 10,
+        "output_tokens": 5
+      },
+      {
+        "type": "finished",
+        "reason": "tool_calls"
+      }
+    ],
+    [
+      {
+        "type": "tool_call",
+        "call": {
+          "id": "effect_2",
+          "name": "fake.effect",
+          "arguments_json": "{\"label\": \"effect 2\"}"
+        }
+      },
+      {
+        "type": "usage",
+        "input_tokens": 10,
+        "output_tokens": 5
+      },
+      {
+        "type": "finished",
+        "reason": "tool_calls"
+      }
+    ],
+    [
+      {
+        "type": "text_delta",
+        "text": "The"
+      },
+      {
+        "type": "text_delta",
+        "text": " two"
+      },
+      {
+        "type": "text_delta",
+        "text": " fake"
+      },
+      {
+        "type": "text_delta",
+        "text": " effects"
+      },
+      {
+        "type": "text_delta",
+        "text": " are"
+      },
+      {
+        "type": "text_delta",
+        "text": " recorded"
+      },
+      {
+        "type": "text_delta",
+        "text": " once"
+      },
+      {
+        "type": "text_delta",
+        "text": " each"
+      },
+      {
+        "type": "text_delta",
+        "text": " and"
+      },
+      {
+        "type": "text_delta",
+        "text": " this"
+      },
+      {
+        "type": "text_delta",
+        "text": " answer"
+      },
+      {
+        "type": "text_delta",
+        "text": " arrives"
+      },
+      {
+        "type": "text_delta",
+        "text": " in"
+      },
+      {
+        "type": "text_delta",
+        "text": " many"
+      },
+      {
+        "type": "text_delta",
+        "text": " small"
+      },
+      {
+        "type": "text_delta",
+        "text": " pieces"
+      },
+      {
+        "type": "text_delta",
+        "text": " so"
+      },
+      {
+        "type": "text_delta",
+        "text": " a"
+      },
+      {
+        "type": "text_delta",
+        "text": " kill"
+      },
+      {
+        "type": "text_delta",
+        "text": " can"
+      },
+      {
+        "type": "text_delta",
+        "text": " land"
+      },
+      {
+        "type": "text_delta",
+        "text": " while"
+      },
+      {
+        "type": "text_delta",
+        "text": " it"
+      },
+      {
+        "type": "text_delta",
+        "text": " streams"
+      },
+      {
+        "type": "text_delta",
+        "text": "."
+      },
+      {
+        "type": "usage",
+        "input_tokens": 40,
+        "output_tokens": 25
+      },
+      {
+        "type": "finished",
+        "reason": "stop"
+      }
+    ]
+  ]
+}
