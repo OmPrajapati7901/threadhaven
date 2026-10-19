@@ -4,8 +4,6 @@ import asyncio
 import uuid
 from pathlib import Path
 
-import pytest
-
 from threadhaven_contracts.model_io import (
     ChatMessage,
     Finished,
@@ -32,10 +30,7 @@ from threadhaven_evals.recovery.effect_tool import (
 from threadhaven_evals.recovery.harness import (
     KILL_WINDOW_S,
     SCRIPT,
-    RecoveryReport,
-    duplicate_effects,
     kill_offsets,
-    passed,
 )
 from threadhaven_providers.testing import Scenario, assert_adapter_contract
 
@@ -188,48 +183,9 @@ async def test_the_tool_rejects_a_label_that_could_break_the_log(tmp_path: Path)
     assert not (tmp_path / "effects.log").exists()
 
 
-def test_duplicate_effects_counts_extra_performances_of_this_harness_runs() -> None:
-    mine, other = uuid.uuid4(), uuid.uuid4()
-    effects = [
-        Effect(f"{mine}:effect_1", "effect 1"),
-        Effect(f"{mine}:effect_1", "effect 1"),  # the same key twice: the dedup failed
-        Effect(f"{mine}:effect_9", "effect 1"),  # a new key for the same effect
-        Effect(f"{mine}:effect_2", "effect 2"),
-        Effect(f"{other}:effect_1", "effect 1"),
-        Effect(f"{other}:effect_1", "effect 1"),  # not one of the runs asked about
-    ]
-
-    assert duplicate_effects(effects, [mine]) == 2
-    assert duplicate_effects(effects[3:5], [mine, other]) == 0
-
-
 def test_kill_offsets_are_reproducible_and_inside_the_window() -> None:
     offsets = kill_offsets(seed=4, kills=5)
 
     assert offsets == kill_offsets(seed=4, kills=5)
     assert offsets != kill_offsets(seed=5, kills=5)
     assert all(KILL_WINDOW_S[0] <= offset <= KILL_WINDOW_S[1] for offset in offsets)
-
-
-@pytest.mark.parametrize(
-    ("change", "ok"),
-    [
-        ({}, True),
-        ({"completed": 9}, False),
-        ({"kills": 4}, False),
-        ({"duplicate_effects": 1}, False),
-        ({"duplicate_messages": 1}, False),
-    ],
-)
-def test_passed_needs_every_run_done_every_kill_and_no_duplicate(
-    change: dict[str, int], ok: bool
-) -> None:
-    fields = {
-        "runs": 10,
-        "completed": 10,
-        "kills": 5,
-        "duplicate_effects": 0,
-        "duplicate_messages": 0,
-        "resumed_attempts": 7,
-    }
-    assert passed(RecoveryReport(**(fields | change)), kills=5) is ok

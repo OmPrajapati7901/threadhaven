@@ -1,11 +1,15 @@
 """Kill -9 recovery harness (P0-22): queued scripted runs, a worker killed with SIGKILL at
 seeded random moments and restarted, then a report built from the database and effects.log.
 
-`python -m threadhaven_evals.recovery.harness --seed N` prints the report and exits 1 when a
-run did not complete, an effect or an answer happened twice, or fewer kills than asked landed.
+`python -m threadhaven_evals.recovery.cli --seed N` prints the report and its verdict.
+
+`fake.effect` deduplicates a re-call with a logged run_id:tool_call_id key (a crash between the
+effect and the end of its tool step re-runs the call). Such repeats are detected and reported as
+`repeated_calls`, but they are informational, not failures: the card's P0 promise is that a
+repeat is detected rather than silently duplicated, and M3's effect claims prevent re-execution.
+A duplicate effect (the same labelled effect performed twice) is a runtime bug.
 """
 
-import argparse
 import asyncio
 import os
 import random
@@ -14,9 +18,8 @@ import sys
 import tempfile
 import time
 import uuid
-from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Final
 
@@ -33,7 +36,7 @@ from threadhaven_db.engine import create_engine, database_url
 from threadhaven_db.models import Conversation, Message, Run, User, Workspace
 from threadhaven_db.repositories.messages import MessageRepo
 from threadhaven_db.scoping import scoped_session
-from threadhaven_evals.recovery.effect_tool import Effect, read_effects, read_repeats
+from threadhaven_evals.recovery.effect_tool import EffectAudit, audit_effects, scripted_labels
 from threadhaven_evals.recovery.worker import EFFECTS_LOG, READY, UNSCOPED
 
 SCRIPT: Final = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "recovery_script.json"
@@ -44,6 +47,7 @@ LEASE_SECONDS: Final = 2
 HEARTBEAT_SECONDS: Final = 1
 READY_TIMEOUT_S: Final = 30.0
 OVERALL_TIMEOUT_S: Final = 240.0
+WORKER_LOG: Final = "worker.log"  # the workers' stderr, inside data_dir
 QUESTION: Final = "Record both effects, then answer."
 DONE: Final = frozenset({RunState.COMPLETED, RunState.COMPLETED_WITH_WARNINGS})
 
@@ -65,14 +69,6 @@ class RecoveryFailed(RuntimeError):
 def kill_offsets(seed: int, kills: int) -> list[float]:
     rng = random.Random(seed)  # noqa: S311 (reproducible kill times, not security)
     return [rng.uniform(*KILL_WINDOW_S) for _ in range(kills)]
-
-
-def duplicate_effects(effects: Sequence[Effect], run_ids: Sequence[uuid.UUID]) -> int:
-    """Effects performed more than once: the same run's same labelled effect logged again,
-    whether under the same key (the dedup failed) or a new one (an unstable tool_call_id)."""
-    wanted = {str(run_id) for run_id in run_ids}
-    counts = Counter((e.run_id, e.label) for e in effects if e.run_id in wanted)
-    return sum(count - 1 for count in counts.values())
 
 
 def upgrade(data_dir: Path) -> None:
@@ -109,32 +105,43 @@ async def create_runs(data_dir: Path, count: int) -> list[uuid.UUID]:
         await engine.dispose()
 
 
-async def build_report(data_dir: Path, run_ids: Sequence[uuid.UUID], kills: int) -> RecoveryReport:
+@dataclass(frozen=True)
+class Evidence:
+    """Verdict inputs beyond the report, whose fields the card fixes."""
+
+    answers_not_one: int  # completed runs that saved zero or several assistant messages
+    effects: EffectAudit
+
+
+async def collect(
+    data_dir: Path, run_ids: Sequence[uuid.UUID], kills: int
+) -> tuple[RecoveryReport, Evidence]:
     engine = create_engine(database_url(data_dir))
     try:
         async with async_sessionmaker(engine)() as session:
-            runs = list(
-                await session.scalars(
-                    select(Run).where(Run.id.in_(run_ids)).execution_options(**UNSCOPED)
-                )
+            query = select(Run).where(Run.id.in_(run_ids)).execution_options(**UNSCOPED)
+            runs = list(await session.scalars(query))
+            answers = (
+                select(Message.run_id, func.count())
+                .where(Message.run_id.in_(run_ids), Message.role == "assistant")
+                .group_by(Message.run_id)
             )
-            answers = select(Message.run_id).where(
-                Message.run_id.in_(run_ids), Message.role == "assistant"
-            )
-            doubled = answers.group_by(Message.run_id).having(func.count() > 1)
-            duplicate_messages = len(
-                (await session.execute(doubled.execution_options(**UNSCOPED))).all()
-            )
+            rows = await session.execute(answers.execution_options(**UNSCOPED))
+            counts: dict[uuid.UUID | None, int] = dict(rows.all())
     finally:
         await engine.dispose()
-    return RecoveryReport(
+    labels = scripted_labels(SCRIPT)
+    audit = audit_effects(data_dir / EFFECTS_LOG, [str(run_id) for run_id in run_ids], labels)
+    report = RecoveryReport(
         runs=len(runs),
         completed=sum(1 for run in runs if run.state in DONE),
         kills=kills,
-        duplicate_effects=duplicate_effects(read_effects(data_dir / EFFECTS_LOG), run_ids),
-        duplicate_messages=duplicate_messages,
+        duplicate_effects=audit.duplicates,
+        duplicate_messages=sum(1 for count in counts.values() if count > 1),
         resumed_attempts=sum(max(run.attempt - 1, 0) for run in runs),
     )
+    not_one = sum(1 for run in runs if run.state in DONE and counts.get(run.id, 0) != 1)
+    return report, Evidence(answers_not_one=not_one, effects=audit)
 
 
 def worker_env(data_dir: Path) -> dict[str, str]:
@@ -222,10 +229,10 @@ async def drive(
             exited = await exits_within(process, start + offset - clock())
         finally:
             await stop(process)  # SIGKILL unless it has exited
-        if not exited:
+        if not exited and process.returncode == -signal.SIGKILL:
             killed_at, kills = clock(), kills + 1
             continue
-        check_exit(process)
+        check_exit(process)  # it ended on its own: a crash never counts as a kill
         return kills
     process = await start_worker(worker)
     try:
@@ -236,54 +243,25 @@ async def drive(
     return kills
 
 
-async def _run(runs: int, kills: int, seed: int, data_dir: Path) -> RecoveryReport:
+async def run_with_evidence(
+    *, runs: int, kills: int, seed: int, data_dir: Path
+) -> tuple[RecoveryReport, Evidence]:
     await asyncio.to_thread(upgrade, data_dir)
     run_ids = await create_runs(data_dir, runs)
-    with (data_dir / "worker.log").open("a", encoding="utf-8") as stderr:
+    with (data_dir / WORKER_LOG).open("a", encoding="utf-8") as stderr:
         try:
             async with asyncio.timeout(OVERALL_TIMEOUT_S):
                 done = await drive(worker_command(data_dir, stderr), kill_offsets(seed, kills))
         except TimeoutError:
             raise RecoveryFailed(f"the runs did not finish within {OVERALL_TIMEOUT_S} s") from None
-    return await build_report(data_dir, run_ids, done)
+    return await collect(data_dir, run_ids, done)
 
 
 async def run_recovery(
     *, runs: int = 10, kills: int = 5, seed: int = 0, data_dir: Path | None = None
 ) -> RecoveryReport:
     if data_dir is not None:
-        return await _run(runs, kills, seed, data_dir)
+        return (await run_with_evidence(runs=runs, kills=kills, seed=seed, data_dir=data_dir))[0]
     with tempfile.TemporaryDirectory(prefix="threadhaven-recovery-") as temporary:
-        return await _run(runs, kills, seed, Path(temporary) / ".data")
-
-
-def passed(report: RecoveryReport, kills: int) -> bool:
-    return (
-        report.completed == report.runs
-        and report.kills == kills
-        and report.duplicate_effects == 0
-        and report.duplicate_messages == 0
-    )
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Kill a worker mid-run and report recovery.")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--runs", type=int, default=10)
-    parser.add_argument("--kills", type=int, default=5)
-    args = parser.parse_args(argv)
-    with tempfile.TemporaryDirectory(prefix="threadhaven-recovery-") as temporary:
-        data_dir = Path(temporary) / ".data"
-        report = asyncio.run(
-            run_recovery(runs=args.runs, kills=args.kills, seed=args.seed, data_dir=data_dir)
-        )
-        repeats = len(read_repeats(data_dir / EFFECTS_LOG))
-    ok = passed(report, args.kills)
-    fields = " ".join(f"{name}={value}" for name, value in asdict(report).items())
-    verdict = "PASS" if ok else "FAIL"
-    sys.stdout.write(f"seed={args.seed} {fields} repeated_calls={repeats} {verdict}\n")
-    return 0 if ok else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        data = Path(temporary) / ".data"
+        return (await run_with_evidence(runs=runs, kills=kills, seed=seed, data_dir=data))[0]

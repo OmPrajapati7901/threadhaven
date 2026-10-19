@@ -18,20 +18,20 @@ from threadhaven_db.models import Run
 from threadhaven_db.repositories.messages import MessageRepo
 from threadhaven_db.scoping import scoped_session
 from threadhaven_evals.recovery import harness, worker
-from threadhaven_evals.recovery.effect_tool import read_effects
+from threadhaven_evals.recovery.effect_tool import EffectAudit, read_effects
 from threadhaven_evals.recovery.harness import (
     SCRIPT,
     RecoveryFailed,
     RecoveryReport,
     WorkerCommand,
-    build_report,
+    collect,
     create_runs,
     drive,
     upgrade,
 )
 
 # A stand-in worker: counts its launches in argv[1], says "ready" unless told not to, then
-# behaves as argv[2] says for this launch ("hang", "exit:<code>", "silent").
+# behaves as argv[2] says for this launch ("hang", "late", "exit:<code>", "silent", "slow").
 FAKE_WORKER = """
 import sys, time, pathlib
 counter = pathlib.Path(sys.argv[1])
@@ -44,6 +44,8 @@ if plan != "silent":
     print("ready", flush=True)
 if plan == "hang":
     time.sleep(60)
+if plan == "late":
+    time.sleep(0.3)
 sys.exit(int(plan.split(":")[1]) if plan.startswith("exit:") else 0)
 """
 
@@ -88,6 +90,32 @@ async def test_drive_fails_when_a_worker_exits_with_an_error(
         await drive(fake_worker(tmp_path, plan), offsets, resume_after_s=0)
 
 
+async def test_drive_never_counts_a_worker_that_died_some_other_way_as_a_kill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def terminate(process: asyncio.subprocess.Process) -> None:
+        if process.returncode is None:
+            process.terminate()
+        await process.wait()
+
+    monkeypatch.setattr(harness, "stop", terminate)
+
+    with pytest.raises(RecoveryFailed, match="code -15"):
+        await drive(fake_worker(tmp_path, "hang"), [0.05])
+
+
+async def test_drive_ends_without_a_kill_when_the_worker_finishes_as_it_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def wait(process: asyncio.subprocess.Process) -> None:
+        await process.wait()
+
+    monkeypatch.setattr(harness, "stop", wait)
+
+    assert await drive(fake_worker(tmp_path, "late"), [0.05, 0.05]) == 0
+    assert launches(tmp_path) == 1
+
+
 async def test_drive_fails_when_a_worker_exits_before_it_is_ready(tmp_path: Path) -> None:
     with pytest.raises(RecoveryFailed, match="before it was ready"):
         await drive(fake_worker(tmp_path, "silent"), [])
@@ -105,20 +133,27 @@ async def test_drive_fails_when_a_worker_is_never_ready(
 async def test_a_report_of_untouched_runs_counts_them_and_nothing_else(data_dir: Path) -> None:
     run_ids = await create_runs(data_dir, 3)
 
-    report = await build_report(data_dir, run_ids, kills=2)
+    report, evidence = await collect(data_dir, run_ids, kills=2)
 
     assert report == RecoveryReport(3, 0, 2, 0, 0, 0)
+    assert evidence.answers_not_one == 0
+    assert evidence.effects == EffectAudit(0, 6, 0, "effects.log is missing")
 
 
-async def test_a_report_counts_completed_runs_resumes_and_doubled_answers(
+async def test_a_report_counts_completed_runs_resumes_and_answers_per_run(
     data_dir: Path,
 ) -> None:
-    first, second = await create_runs(data_dir, 2)
+    first, second, third = await create_runs(data_dir, 3)
     engine = create_engine(database_url(data_dir))
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    done = RunState.COMPLETED_WITH_WARNINGS
+    changes = (
+        (first, {"state": done, "attempt": 3}),  # two answers
+        (second, {"attempt": 1}),
+        (third, {"state": done, "attempt": 1}),  # no answer
+    )
     async with factory() as session:
-        done = RunState.COMPLETED_WITH_WARNINGS
-        for run_id, values in ((first, {"state": done, "attempt": 3}), (second, {"attempt": 1})):
+        for run_id, values in changes:
             statement = update(Run).where(Run.id == run_id).values(**values)
             await session.execute(statement.execution_options(**worker.UNSCOPED))
         query = select(Run.workspace_id, Run.conversation_id).where(Run.id == first)
@@ -130,9 +165,10 @@ async def test_a_report_counts_completed_runs_resumes_and_doubled_answers(
             await MessageRepo(session).append(conversation_id, "assistant", "a", run_id=first)
     await engine.dispose()
 
-    report = await build_report(data_dir, [first, second], kills=1)
+    report, evidence = await collect(data_dir, [first, second, third], kills=1)
 
-    assert (report.completed, report.resumed_attempts, report.duplicate_messages) == (1, 2, 1)
+    assert (report.completed, report.resumed_attempts, report.duplicate_messages) == (2, 2, 1)
+    assert evidence.answers_not_one == 2
 
 
 def settings_for(data_dir: Path) -> Settings:
@@ -151,9 +187,10 @@ async def test_the_worker_runs_every_queued_run_to_its_answer(data_dir: Path) ->
         on_ready=lambda: ready.append(True),
     )
 
-    report = await build_report(data_dir, run_ids, kills=0)
+    report, evidence = await collect(data_dir, run_ids, kills=0)
     assert ready == [True]
     assert (report.completed, report.duplicate_messages) == (2, 0)
+    assert evidence == harness.Evidence(answers_not_one=0, effects=EffectAudit(0, 0, 0))
     assert len(read_effects(data_dir / worker.EFFECTS_LOG)) == 4
 
 
@@ -192,25 +229,6 @@ def test_the_worker_entrypoint_announces_ready_and_exits_when_runs_are_done(
 
     assert capsys.readouterr().out == "ready\n"
     assert (data / "logs" / "threadhaven.jsonl").exists()
-
-
-@pytest.mark.parametrize(("completed", "code", "verdict"), [(2, 0, "PASS"), (1, 1, "FAIL")])
-def test_the_harness_entrypoint_prints_the_report_and_its_verdict(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    completed: int,
-    code: int,
-    verdict: str,
-) -> None:
-    async def fake_run(**kwargs: object) -> RecoveryReport:
-        return RecoveryReport(2, completed, kwargs["kills"], 0, 0, 3)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(harness, "run_recovery", fake_run)
-
-    assert harness.main(["--seed", "7", "--runs", "2", "--kills", "1"]) == code
-    out = capsys.readouterr().out
-    assert out.startswith("seed=7 runs=2 completed=")
-    assert out.rstrip().endswith(f"repeated_calls=0 {verdict}")
 
 
 async def test_run_recovery_uses_a_temporary_data_dir_and_times_out(

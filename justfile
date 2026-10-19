@@ -68,7 +68,7 @@ recovery:
     export THREADHAVEN_RUN_RECOVERY=1
     uv run pytest packages/py/evals/tests/locked/test_recovery.py
     for seed in 0 1 2 3 4; do
-      uv run python -m threadhaven_evals.recovery.harness --seed "$seed"
+      uv run python -m threadhaven_evals.recovery.cli --seed "$seed"
     done
 
 # Format Python and TypeScript sources in place.
