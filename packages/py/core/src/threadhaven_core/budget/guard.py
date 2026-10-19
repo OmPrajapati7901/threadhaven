@@ -34,9 +34,14 @@ class BudgetGuard:
     ) -> None:
         budget = self._budget
         if steps_used + 1 > budget.max_steps:
-            raise BudgetExceeded("steps", f"steps budget ({budget.max_steps}) reached")
+            message = f"steps budget ({budget.max_steps}) reached: {steps_used} model calls made"
+            raise BudgetExceeded("steps", message)
         if self._tokens_used + prompt_tokens + max_output_tokens > budget.max_total_tokens:
-            raise BudgetExceeded("tokens", f"tokens would exceed {budget.max_total_tokens}")
+            message = (
+                f"tokens budget ({budget.max_total_tokens}) would be exceeded: "
+                f"{self._tokens_used} used + {prompt_tokens} prompt + {max_output_tokens} output"
+            )
+            raise BudgetExceeded("tokens", message)
         elapsed = self._clock() - self._started_at
         if elapsed > budget.max_wall_seconds:
             message = f"wall_seconds budget ({budget.max_wall_seconds}) passed: {elapsed:.1f}s"

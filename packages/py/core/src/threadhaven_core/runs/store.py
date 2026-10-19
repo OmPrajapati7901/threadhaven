@@ -65,7 +65,9 @@ class RunStore:
     async def transition_as(
         self, run_id: uuid.UUID, target: RunState, owner: str, reason: str | None = None
     ) -> RunStateChanged | None:
-        """Fence stale owners without writes; terminal transitions clear the lease."""
+        """Transition only while `owner` holds the run's lease, checked in the same write (a
+        fence against a stale owner). Returns None and writes nothing when it does not; a
+        terminal target also clears the lease in that write."""
         async with scoped_session(self._factory, self._workspace_id, write=True) as session:
             run = await self._require_run(session, run_id)
             if run.lease_owner != owner:
@@ -146,7 +148,8 @@ class RunStore:
         outcome: Literal["completed", "completed_with_warnings", "failed"],
         step_id: uuid.UUID | None,
     ) -> None:
-        """Save the answer and terminal events atomically; reject invalid transitions."""
+        """Save the answer, message.completed and the move to `outcome` in one transaction;
+        InvalidTransition, with nothing written, when the run cannot move to `outcome`."""
         target = RunState(outcome)
         async with scoped_session(self._factory, self._workspace_id, write=True) as session:
             run = await self._require_run(session, run_id)
