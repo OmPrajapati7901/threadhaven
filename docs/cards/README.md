@@ -35,7 +35,7 @@ card is implemented there, so `main` stays green.
 | 20 | [P0-18](P0-18.md) | Agent loop v0 | L | Architect | P0-11, P0-13, P0-16, P0-17, P0-24 | 11–15 | Done |
 | 21 | [P0-21](P0-21.md) | Usage ledger and run budgets | M | Implementer | P0-18 | 5–6 | Done |
 | 22 | [P0-19](P0-19.md) | Web shell: UI package, routing, setup, login and list | M | Implementer | P0-04, P0-07, P0-24 | 6–8 | Done |
-| 23 | [P0-20](P0-20.md) | Chat view with a live run timeline | M | Implementer | P0-15, P0-18, P0-19, P0-24 | 8–10 | Ready |
+| 23 | [P0-20](P0-20.md) | Chat view with a live run timeline | M | Implementer | P0-15, P0-18, P0-19, P0-24 | 8–10 | Done |
 | 24 | [P0-22](P0-22.md) | Kill -9 recovery harness | L | Architect | P0-13, P0-18 | 5–6 | Done |
 
 **Total:** 111–146 hours of cards, plus about 48 hours of spikes (S1–S6 in
