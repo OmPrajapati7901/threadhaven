@@ -104,6 +104,9 @@ def registry(notes_dir: Path) -> Iterator[ToolRegistry]:
     registry.register(READ_FILE)
     yield registry
     index.close()
+    # KeywordIndex.__del__ closes again, and sqlite refuses that on another thread: the garbage
+    # collector may run inside a later test's asyncio.to_thread worker.
+    delattr(index, "_db")
 
 
 @pytest.fixture
