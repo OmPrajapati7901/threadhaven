@@ -11,12 +11,29 @@ import type {
 } from "./client";
 import { client } from "./client.gen";
 import type {
+  CancelRunData,
+  CancelRunErrors,
+  CancelRunResponses,
+  CreateConversationData,
+  CreateConversationErrors,
+  CreateConversationResponses,
   GetAuthStatusData,
   GetAuthStatusResponses,
+  GetConversationData,
+  GetConversationErrors,
+  GetConversationResponses,
   GetHealthData,
   GetHealthResponses,
   GetMeData,
   GetMeResponses,
+  GetRunData,
+  GetRunErrors,
+  GetRunResponses,
+  ListConversationsData,
+  ListConversationsResponses,
+  ListMessagesData,
+  ListMessagesErrors,
+  ListMessagesResponses,
   LoginData,
   LoginErrors,
   LoginResponses,
@@ -25,6 +42,9 @@ import type {
   SetupData,
   SetupErrors,
   SetupResponses,
+  StartRunData,
+  StartRunErrors,
+  StartRunResponses,
   StreamRunEventsData,
   StreamRunEventsErrors,
   StreamRunEventsResponse,
@@ -123,6 +143,83 @@ export const getAuthStatus = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * List Conversations
+ *
+ * List the workspace's conversations, newest first.
+ */
+export const listConversations = <ThrowOnError extends boolean = false>(
+  options?: Options<ListConversationsData, ThrowOnError>,
+): RequestResult<ListConversationsResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<ListConversationsResponses, unknown, ThrowOnError>({
+    url: "/api/v1/conversations",
+    ...options,
+  });
+
+/**
+ * Create Conversation
+ *
+ * Create an empty conversation.
+ */
+export const createConversation = <ThrowOnError extends boolean = false>(
+  options: Options<CreateConversationData, ThrowOnError>,
+): RequestResult<CreateConversationResponses, CreateConversationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateConversationResponses,
+    CreateConversationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/conversations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Get Conversation
+ *
+ * Read one conversation with its latest run.
+ */
+export const getConversation = <ThrowOnError extends boolean = false>(
+  options: Options<GetConversationData, ThrowOnError>,
+): RequestResult<GetConversationResponses, GetConversationErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetConversationResponses, GetConversationErrors, ThrowOnError>({
+    url: "/api/v1/conversations/{conversation_id}",
+    ...options,
+  });
+
+/**
+ * List Messages
+ *
+ * List a conversation's messages in order.
+ */
+export const listMessages = <ThrowOnError extends boolean = false>(
+  options: Options<ListMessagesData, ThrowOnError>,
+): RequestResult<ListMessagesResponses, ListMessagesErrors, ThrowOnError> =>
+  (options.client ?? client).get<ListMessagesResponses, ListMessagesErrors, ThrowOnError>({
+    url: "/api/v1/conversations/{conversation_id}/messages",
+    ...options,
+  });
+
+/**
+ * Start Run
+ *
+ * Save the user's message and start a run for it.
+ */
+export const startRun = <ThrowOnError extends boolean = false>(
+  options: Options<StartRunData, ThrowOnError>,
+): RequestResult<StartRunResponses, StartRunErrors, ThrowOnError> =>
+  (options.client ?? client).post<StartRunResponses, StartRunErrors, ThrowOnError>({
+    url: "/api/v1/conversations/{conversation_id}/runs",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * Get Health
  *
  * Report that the API is up and which version is running.
@@ -132,6 +229,32 @@ export const getHealth = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetHealthResponses, unknown, ThrowOnError> =>
   (options?.client ?? client).get<GetHealthResponses, unknown, ThrowOnError>({
     url: "/api/v1/health",
+    ...options,
+  });
+
+/**
+ * Get Run
+ *
+ * Read a run's state.
+ */
+export const getRun = <ThrowOnError extends boolean = false>(
+  options: Options<GetRunData, ThrowOnError>,
+): RequestResult<GetRunResponses, GetRunErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetRunResponses, GetRunErrors, ThrowOnError>({
+    url: "/api/v1/runs/{run_id}",
+    ...options,
+  });
+
+/**
+ * Cancel Run
+ *
+ * Ask a run to stop; it ends as cancelled.
+ */
+export const cancelRun = <ThrowOnError extends boolean = false>(
+  options: Options<CancelRunData, ThrowOnError>,
+): RequestResult<CancelRunResponses, CancelRunErrors, ThrowOnError> =>
+  (options.client ?? client).post<CancelRunResponses, CancelRunErrors, ThrowOnError>({
+    url: "/api/v1/runs/{run_id}/cancel",
     ...options,
   });
 
