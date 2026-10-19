@@ -4,7 +4,8 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 // call, then this answer in 16 deltas), THREADHAVEN_FAKE_DELAY_S=0.25 and the sample knowledge
 // base, so the answer streams for about four seconds: long enough to reload mid-run. The script
 // is consumed in order by the one API process, so this file starts exactly one run.
-const ANSWER = "Your lease renews on 1 March; the landlord sends notice sixty days before. See leases.md.";
+const ANSWER =
+  "Your lease renews on 1 March; the landlord sends notice sixty days before. See leases.md.";
 const PASSWORD = "correct horse battery"; // the owner auth.locked.spec.ts creates
 const RUN_TIMEOUT = { timeout: 20_000 };
 
