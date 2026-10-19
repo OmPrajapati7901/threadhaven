@@ -15,6 +15,7 @@ from threadhaven_core.runs.store import RunNotFound, RunStore
 PAGE_SIZE: Final = 500
 PING_SECONDS: Final = 15
 COMPLETED: Final = "run.completed"
+EVENT_SCHEMA_REF: Final = "#/components/schemas/RunEvent"
 
 router = APIRouter(prefix="/api/v1")
 
@@ -68,6 +69,7 @@ async def replay_then_tail(
     "/runs/{run_id}/events",
     operation_id="streamRunEvents",
     response_class=EventSourceResponse,
+    responses={200: {"content": {"text/event-stream": {"schema": {"$ref": EVENT_SCHEMA_REF}}}}},
 )
 async def stream_run_events(
     run_id: uuid.UUID,
