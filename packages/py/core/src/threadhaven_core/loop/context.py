@@ -1,6 +1,7 @@
 """What the phase modules share for one run: its dependencies and its growing transcript."""
 
 import asyncio
+import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -80,10 +81,15 @@ class Transcript:
         return turns
 
     def citations(self, answer: str) -> list[FileCitation]:
-        """The source files whose path or name appears in the answer, first snippet each."""
+        """The source files whose path or name appears in the answer as a whole name (so
+        "a.md" does not match "data.md"), first snippet each."""
         cited: dict[str, FileCitation] = {}
         for source in self.sources:
-            name = PurePosixPath(source.file).name
-            if source.file not in cited and (source.file in answer or name in answer):
+            names = {source.file, PurePosixPath(source.file).name}
+            if source.file not in cited and any(_mentions(answer, name) for name in names):
                 cited[source.file] = source
         return list(cited.values())
+
+
+def _mentions(text: str, name: str) -> bool:
+    return re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text) is not None

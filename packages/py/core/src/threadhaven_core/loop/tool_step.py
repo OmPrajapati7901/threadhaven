@@ -1,6 +1,7 @@
 """One tool call as a step: policy, the registry call, tool events and the tool.call log line."""
 
 import json
+import re
 import uuid
 from typing import Any, Final, cast
 
@@ -12,12 +13,12 @@ from threadhaven_contracts.tools import ToolResult
 from threadhaven_core.interfaces.tools import ToolContext
 from threadhaven_core.loop.context import RunContext, Transcript
 from threadhaven_core.policy.decide import Decision, decide
-from threadhaven_core.tools.registry import UnknownTool
 
 MAX_NAME_CHARS: Final = 64
 MAX_PREVIEW_KEYS: Final = 20
 MAX_PREVIEW_CHARS: Final = 200
 MAX_SUMMARY_CHARS: Final = 200
+_SAFE_NAME: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 log = structlog.get_logger(__name__)
 
@@ -45,19 +46,22 @@ async def tool_step(ctx: RunContext, transcript: Transcript, call: ToolCall) -> 
 
 
 async def _call(ctx: RunContext, call: ToolCall, step_id: uuid.UUID) -> ToolResult:
-    """The single policy call site. An unknown name skips policy: the registry answers it."""
-    try:
-        definition = ctx.registry.get(call.name)
-    except UnknownTool:
-        definition = None
-    if definition is not None:
-        policy = decide(definition)
-        if policy.decision is not Decision.ALLOW:
-            fields = {"category": "policy", "message": policy.reason, "retryable": False}
-            await ctx.store.append(ctx.run_id, "error", fields, step_id)
-            return ToolResult(ok=False, content=policy.reason)
+    """The single policy call site. A name the run did not offer is answered as unknown, even
+    when another run could use it: it reaches neither policy nor a handler."""
+    if call.name not in {tool.name for tool in ctx.tools}:
+        return ToolResult(ok=False, content=f"unknown tool: {_shown(call.name)}")
+    policy = decide(ctx.registry.get(call.name))  # offered names are registered (schemas())
+    if policy.decision is not Decision.ALLOW:
+        fields = {"category": "policy", "message": policy.reason, "retryable": False}
+        await ctx.store.append(ctx.run_id, "error", fields, step_id)
+        return ToolResult(ok=False, content=policy.reason)
     context = ToolContext(run_id=ctx.run_id, tool_call_id=call.id, workspace_dir=ctx.workspace_dir)
     return await ctx.registry.call(call.name, call.arguments_json, context)
+
+
+def _shown(name: str) -> str:
+    """A model-supplied name, bounded and quoted unless it is plainly a tool name."""
+    return name if _SAFE_NAME.fullmatch(name) else repr(name[:MAX_NAME_CHARS])
 
 
 def args_preview(arguments_json: str) -> dict[str, Any]:

@@ -1,5 +1,6 @@
 """Branch tests for kb.search: what gets indexed, and what must stay out of the index."""
 
+import asyncio
 from pathlib import Path
 
 from threadhaven_tools.kb_search import KeywordIndex
@@ -50,3 +51,13 @@ def test_reindexing_replaces_the_previous_contents(tmp_path: Path) -> None:
     (folder / "a.md").unlink()
     assert index.index_folder(folder) == 1
     assert index.search("alpha") == []
+
+
+async def test_close_is_idempotent_and_works_from_another_thread(tmp_path: Path) -> None:
+    index = KeywordIndex()
+    await asyncio.to_thread(index.index_folder, build(tmp_path))  # built off the loop thread
+    assert {hit.file for hit in index.search("alpha")} == {"a.md"}
+
+    await asyncio.to_thread(index.close)
+    index.close()
+    index.__del__()  # what the garbage collector calls: no second close, no error

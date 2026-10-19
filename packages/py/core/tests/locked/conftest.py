@@ -33,6 +33,8 @@ NOTES = {
     "car.md": "# Car\n\nThe sedan needs an oil change every 5000 miles.\n",
 }
 
+TOOL_NAMES = LoopConfig(model=MODEL).tool_names  # offered to every run; tests offer more
+
 type NewRun = Callable[..., Awaitable[uuid.UUID]]
 type MakeLoop = Callable[..., AgentLoop]
 
@@ -104,9 +106,6 @@ def registry(notes_dir: Path) -> Iterator[ToolRegistry]:
     registry.register(READ_FILE)
     yield registry
     index.close()
-    # KeywordIndex.__del__ closes again, and sqlite refuses that on another thread: the garbage
-    # collector may run inside a later test's asyncio.to_thread worker.
-    delattr(index, "_db")
 
 
 @pytest.fixture
@@ -132,6 +131,7 @@ def make_loop(
         adapter: ModelAdapter,
         *,
         config: LoopConfig | None = None,
+        offer: tuple[str, ...] = (),
         clock: Callable[[], float] = lambda: 0.0,
         sleep: Callable[[float], Awaitable[None]] = no_sleep,
     ) -> AgentLoop:
@@ -139,7 +139,7 @@ def make_loop(
             adapter=adapter,
             registry=registry,
             store_for=store_for,
-            config=config or LoopConfig(model=MODEL),
+            config=config or LoopConfig(model=MODEL, tool_names=TOOL_NAMES + offer),
             workspace_dir=notes_dir,
             clock=clock,
             sleep=sleep,

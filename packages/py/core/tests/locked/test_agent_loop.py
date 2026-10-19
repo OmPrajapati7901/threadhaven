@@ -160,7 +160,7 @@ async def test_a_tool_that_is_not_read_local_is_refused_and_the_model_gets_the_r
     run_id = await new_run()
     erase_call = calls(("c1", "notes.erase", '{"path": "leases.md"}'))
     adapter = ScriptedAdapter([erase_call, answer("I cannot erase notes.")])
-    await run(make_loop, scope, run_id, adapter)
+    await run(make_loop, scope, run_id, adapter, offer=("notes.erase",))
 
     assert erased == []
     reason = decide(definition).reason

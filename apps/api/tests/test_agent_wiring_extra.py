@@ -10,9 +10,12 @@ from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 
+from threadhaven_api import main
 from threadhaven_api.main import create_app
 from threadhaven_core.loop.agent import AgentLoop
+from threadhaven_core.runs.supervisor import RunSupervisor
 from threadhaven_db.engine import database_url
+from threadhaven_tools.kb_search import KeywordIndex
 
 DB_PACKAGE = Path(__file__).resolve().parents[3] / "packages" / "py" / "db"
 BASE = "/api/v1"
@@ -85,3 +88,27 @@ async def test_a_started_run_completes_through_the_agent_loop_with_a_citation(
         ("user", "When does my lease renew?"),
         ("assistant", ANSWER),
     ]
+
+
+async def test_a_failing_shutdown_still_closes_the_index_and_resets_the_runtime(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed: list[bool] = []
+
+    class SpyIndex(KeywordIndex):
+        def close(self) -> None:
+            closed.append(True)
+            super().close()
+
+    async def broken_shutdown(self: RunSupervisor) -> None:
+        raise RuntimeError("shutdown failed")
+
+    monkeypatch.setattr(main, "KeywordIndex", SpyIndex)
+    monkeypatch.setattr(RunSupervisor, "shutdown", broken_shutdown)
+    app = main.create_app()
+    with pytest.raises(RuntimeError, match="shutdown failed"):
+        async with app.router.lifespan_context(app):
+            assert app.state.supervisor is not None
+
+    assert closed == [True]
+    assert (app.state.executor, app.state.supervisor) == (None, None)

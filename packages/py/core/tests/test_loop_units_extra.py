@@ -73,3 +73,15 @@ def test_backoff_doubles_with_at_most_half_again_of_jitter() -> None:
 
 def test_allowed_tools_carry_a_reason_too() -> None:
     assert decide(READ_FILE) == PolicyResult(Decision.ALLOW, "workspace.read_file reads local data")
+
+
+def test_a_file_name_is_cited_only_as_a_whole_name() -> None:
+    transcript = Transcript([])
+    call = ToolCall(id="c1", name="kb.search", arguments_json="{}")
+    hits = [{"file": "a.md", "snippet": "s"}]
+    transcript.add_tool_result(call, ToolResult(ok=True, content="r", data={"hits": hits}))
+
+    assert transcript.citations("See data.md and b.a.md.") == []
+    assert transcript.citations("See a.md-old.") == []
+    assert [c.file for c in transcript.citations("See (a.md).")] == ["a.md"]
+    assert [c.file for c in transcript.citations("a.md: renewal")] == ["a.md"]

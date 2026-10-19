@@ -35,6 +35,7 @@ type MakeLoop = Callable[..., AgentLoop]
 
 WAIT = 5  # seconds: the upper bound of a handshake, never a sleep
 USAGE = Usage(input_tokens=20, output_tokens=8)
+OFFER = ("notes.find",)  # offered on top of the default tools
 ANSWER = "Your lease renews on 1 March, see leases.md."
 
 
@@ -134,10 +135,10 @@ async def test_resume_from_a_checkpoint_does_not_repeat_finished_steps(
     run_id = await new_run()
     gate = Gate(park_at=5)  # turn 1 has three events; park inside turn 2's answer
     first = ScriptedAdapter([calls("c1"), answer("Your lease ", "renews")], sleep=gate.sleep)
-    await crash(start(make_loop(first, clock=gate.clock), scope, run_id), gate.parked)
+    await crash(start(make_loop(first, clock=gate.clock, offer=OFFER), scope, run_id), gate.parked)
 
     second = ScriptedAdapter([answer(ANSWER)])
-    await resume(make_loop(second), store, scope, run_id)
+    await resume(make_loop(second, offer=OFFER), store, scope, run_id)
 
     assert notes.seen == ["c1"]
     assert len(second.requests) == 1
@@ -176,12 +177,12 @@ async def test_resume_with_one_of_two_tool_calls_answered_runs_only_the_other(
     notes = NotesTool(park_on="b")
     registry.register(notes.definition())
     run_id = await new_run()
-    task = start(make_loop(ScriptedAdapter([calls("a", "b")])), scope, run_id)
+    task = start(make_loop(ScriptedAdapter([calls("a", "b")]), offer=OFFER), scope, run_id)
     await crash(task, notes.parked)
 
     notes.park_on = None
     resumed = ScriptedAdapter([answer(ANSWER)])
-    await resume(make_loop(resumed), store, scope, run_id)
+    await resume(make_loop(resumed, offer=OFFER), store, scope, run_id)
 
     assert notes.seen == ["a", "b", "b"]
     tail = resumed.requests[0].messages[-3:]

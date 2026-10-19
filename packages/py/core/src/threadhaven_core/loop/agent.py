@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 import structlog
 
@@ -28,6 +28,10 @@ from threadhaven_core.runs.store import Checkpoint, RunStore
 from threadhaven_core.tools.registry import ToolRegistry
 
 log = structlog.get_logger(__name__)
+
+MAX_STEPS_TEXT: Final = (
+    "I stopped before finishing: this question needed more steps than I may take."
+)
 
 type Category = Literal["provider", "internal"]
 
@@ -118,8 +122,7 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
                 return await self._finish(ctx, transcript, answer_step)
             pending = unanswered_calls(transcript.messages)
             if pending and transcript.model_turns() >= self._config.max_steps:
-                log.warning("loop.max_steps", max_steps=self._config.max_steps)
-                return await self._finish(ctx, transcript, answer_step)
+                return await self._stop_at_max_steps(ctx, transcript)
             for call in pending:
                 if ctx.cancel.is_set():
                     return None
@@ -140,9 +143,14 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
         return None
 
     async def _finish(
-        self, ctx: RunContext, transcript: Transcript, step_id: uuid.UUID | None
+        self,
+        ctx: RunContext,
+        transcript: Transcript,
+        step_id: uuid.UUID | None,
+        answer: str | None = None,
     ) -> None:
-        answer = next(m.content for m in reversed(transcript.messages) if m.role == "assistant")
+        if answer is None:
+            answer = next(m.content for m in reversed(transcript.messages) if m.role == "assistant")
         citations = transcript.citations(answer)
         await ctx.store.complete_run(
             ctx.run_id,
@@ -151,6 +159,19 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             outcome="completed" if citations else "completed_with_warnings",
             step_id=step_id,
         )
+
+    async def _stop_at_max_steps(self, ctx: RunContext, transcript: Transcript) -> None:
+        """Card rule 7: max_steps finishes the run like an answer (completed_with_warnings
+        unless the partial text cites a file), with an error event naming the limit. The saved
+        text is the last assistant text, or a fixed note when the model only called tools."""
+        limit = self._config.max_steps
+        log.warning("loop.max_steps", max_steps=limit)
+        message = f"max_steps ({limit}) reached before a final answer"
+        await ctx.store.append(
+            ctx.run_id, "error", {"category": "budget", "message": message, "retryable": False}
+        )
+        partial = next(m.content for m in reversed(transcript.messages) if m.role == "assistant")
+        await self._finish(ctx, transcript, None, partial.strip() or MAX_STEPS_TEXT)
 
     async def _fail(
         self, ctx: RunContext, category: Category, message: str, retryable: bool

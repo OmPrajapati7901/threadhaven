@@ -6,6 +6,7 @@ provisional message_id; message.completed carries the stored message's id (P0-20
 by step and drops the text of discarded steps).
 """
 
+import asyncio
 import random
 import uuid
 from collections.abc import AsyncGenerator
@@ -80,8 +81,20 @@ async def model_step(ctx: RunContext, transcript: Transcript) -> ModelOutcome:
         await ctx.store.discard_step(step_id, "provider_error")
         if not turn.error.retryable or attempt == ctx.provider_retries:
             return ModelOutcome("failed", error=turn.error)
-        await ctx.sleep(backoff_s(attempt))
+        await _backoff(ctx, backoff_s(attempt))  # a cancel cuts it short; the loop top sees it
     raise AssertionError("unreachable: the last attempt returns")  # pragma: no cover
+
+
+async def _backoff(ctx: RunContext, delay_s: float) -> None:
+    """Wait for the backoff delay (the injected sleep) or the cancel, whichever comes first."""
+    sleeper = asyncio.ensure_future(ctx.sleep(delay_s))
+    canceller = asyncio.ensure_future(ctx.cancel.wait())
+    try:
+        await asyncio.wait({sleeper, canceller}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (sleeper, canceller):
+            task.cancel()
+        await asyncio.gather(sleeper, canceller, return_exceptions=True)
 
 
 async def _stream(ctx: RunContext, transcript: Transcript, step_id: uuid.UUID) -> _Turn:
