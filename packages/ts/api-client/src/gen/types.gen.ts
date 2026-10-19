@@ -16,6 +16,62 @@ export type AuthStatus = {
 };
 
 /**
+ * ErrorEvent
+ */
+export type ErrorEvent = {
+  /**
+   * Category
+   */
+  category: "provider" | "tool" | "policy" | "budget" | "validation" | "internal";
+  /**
+   * Message
+   */
+  message: string;
+  /**
+   * Retryable
+   */
+  retryable: boolean;
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "error";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
+ * FileCitation
+ */
+export type FileCitation = {
+  /**
+   * File
+   */
+  file: string;
+  /**
+   * Snippet
+   */
+  snippet: string;
+};
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -68,6 +124,200 @@ export type Me = {
 };
 
 /**
+ * MessageCompleted
+ */
+export type MessageCompleted = {
+  /**
+   * Citations
+   */
+  citations?: Array<FileCitation>;
+  /**
+   * Message Id
+   */
+  message_id: string;
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Text
+   */
+  text: string;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "message.completed";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
+ * MessageDelta
+ */
+export type MessageDelta = {
+  /**
+   * Message Id
+   */
+  message_id: string;
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Text
+   */
+  text: string;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "message.delta";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
+ * RunCompleted
+ */
+export type RunCompleted = {
+  /**
+   * Outcome
+   */
+  outcome: "completed" | "completed_with_warnings" | "failed" | "cancelled";
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "run.completed";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+export type RunEvent =
+  | ({
+      type: "run.state_changed";
+    } & RunStateChanged)
+  | ({
+      type: "message.delta";
+    } & MessageDelta)
+  | ({
+      type: "message.completed";
+    } & MessageCompleted)
+  | ({
+      type: "tool.started";
+    } & ToolStarted)
+  | ({
+      type: "tool.completed";
+    } & ToolCompleted)
+  | ({
+      type: "usage.updated";
+    } & UsageUpdated)
+  | ({
+      type: "error";
+    } & ErrorEvent)
+  | ({
+      type: "run.completed";
+    } & RunCompleted)
+  | ({
+      type: "step.discarded";
+    } & StepDiscarded);
+
+/**
+ * RunState
+ */
+export type RunState =
+  | "queued"
+  | "running"
+  | "waiting_approval"
+  | "paused"
+  | "needs_attention"
+  | "cancelling"
+  | "completed"
+  | "completed_with_warnings"
+  | "failed"
+  | "cancelled";
+
+/**
+ * RunStateChanged
+ */
+export type RunStateChanged = {
+  from_state: RunState | null;
+  /**
+   * Reason
+   */
+  reason?: string | null;
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  to_state: RunState;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "run.state_changed";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
  * SetupRequest
  */
 export type SetupRequest = {
@@ -79,6 +329,168 @@ export type SetupRequest = {
    * Password
    */
   password: string;
+};
+
+/**
+ * StepDiscarded
+ */
+export type StepDiscarded = {
+  /**
+   * Reason
+   */
+  reason: "provider_error" | "interrupted";
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "step.discarded";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
+ * ToolCompleted
+ */
+export type ToolCompleted = {
+  /**
+   * Ok
+   */
+  ok: boolean;
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Summary
+   */
+  summary: string;
+  /**
+   * Tool Call Id
+   */
+  tool_call_id: string;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "tool.completed";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
+ * ToolStarted
+ */
+export type ToolStarted = {
+  /**
+   * Args Preview
+   */
+  args_preview: {
+    [key: string]: unknown;
+  };
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Tool
+   */
+  tool: string;
+  /**
+   * Tool Call Id
+   */
+  tool_call_id: string;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "tool.started";
+  /**
+   * V
+   */
+  v?: 1;
+};
+
+/**
+ * UsageUpdated
+ */
+export type UsageUpdated = {
+  /**
+   * Run Id
+   */
+  run_id: string;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Step Id
+   */
+  step_id?: string | null;
+  /**
+   * Tokens In
+   */
+  tokens_in: number;
+  /**
+   * Tokens Out
+   */
+  tokens_out: number;
+  /**
+   * Tokens Remaining
+   */
+  tokens_remaining?: number | null;
+  /**
+   * Ts
+   */
+  ts: string;
+  /**
+   * Type
+   */
+  type?: "usage.updated";
+  /**
+   * V
+   */
+  v?: 1;
 };
 
 /**
@@ -253,5 +665,7 @@ export type StreamRunEventsResponses = {
   /**
    * Successful Response
    */
-  200: unknown;
+  200: RunEvent;
 };
+
+export type StreamRunEventsResponse = StreamRunEventsResponses[keyof StreamRunEventsResponses];

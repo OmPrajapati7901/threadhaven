@@ -12,6 +12,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from threadhaven_api.auth.routes import router as auth_router
+from threadhaven_api.openapi import custom_openapi
 from threadhaven_api.origin import OriginGuardMiddleware
 from threadhaven_api.runs.stream import router as stream_router
 from threadhaven_contracts import HealthResponse
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
                 close_logging()
 
     app = FastAPI(title="Threadhaven", lifespan=lifespan)
+    app.openapi = lambda: custom_openapi(app)  # type: ignore[method-assign]
     app.state.clock = lambda: datetime.now(UTC)
     app.state.event_bus = EventBus()
     app.state.hash_limit = asyncio.Semaphore(MAX_CONCURRENT_HASHES)
