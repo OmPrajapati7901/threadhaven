@@ -1,0 +1,244 @@
+"""Extra tests for P0-18: failure, no-op and cancel paths of the loop, load_history,
+complete_run and assemble(tool_names=...)."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from threadhaven_contracts.events import ErrorEvent, FileCitation, StepDiscarded
+from threadhaven_contracts.model_io import (
+    ChatMessage,
+    Finished,
+    ModelEvent,
+    ProviderError,
+    TextDelta,
+    Usage,
+)
+from threadhaven_contracts.runs import RunState
+from threadhaven_core.loop.agent import AgentLoop, LoopConfig
+from threadhaven_core.runs.bus import EventBus
+from threadhaven_core.runs.store import Checkpoint, RunStore
+from threadhaven_core.runtime import assemble
+from threadhaven_core.settings import Settings
+from threadhaven_core.tools.registry import ToolRegistry
+from threadhaven_db.engine import create_engine, database_url
+from threadhaven_db.models import Conversation, Message, User, Workspace
+from threadhaven_db.repositories.messages import MessageRepo
+from threadhaven_db.scoping import scoped_session
+from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_tools.workspace import READ_FILE
+
+DB_PACKAGE = Path(__file__).resolve().parents[2] / "db"
+ANSWER: list[ModelEvent] = [
+    TextDelta(text="Hi."),
+    Usage(input_tokens=1, output_tokens=1),
+    Finished(reason="stop"),
+]
+
+
+class World:
+    def __init__(self, factory: async_sessionmaker[AsyncSession], tmp_path: Path) -> None:
+        self.factory, self.bus, self.tmp_path = factory, EventBus(), tmp_path
+        self.workspace_id, self.conversation_id = uuid.uuid7(), uuid.uuid7()
+        self.registry = ToolRegistry()
+        self.registry.register(READ_FILE)
+        self.slept: list[float] = []
+
+    def store(self) -> RunStore:
+        return RunStore(self.factory, self.workspace_id, self.bus)
+
+    async def say(self, text: str) -> None:
+        async with scoped_session(self.factory, self.workspace_id, write=True) as session:
+            await MessageRepo(session).append(self.conversation_id, "user", text)
+
+    async def new_run(self, text: str = "Question?") -> uuid.UUID:
+        await self.say(text)
+        return await self.store().create_run(self.conversation_id, {})
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+
+    def loop(self, adapter: ScriptedAdapter, **config: int) -> AgentLoop:
+        return AgentLoop(
+            adapter=adapter,
+            registry=self.registry,
+            store_for=lambda _: self.store(),
+            config=LoopConfig(model="m", tool_names=("workspace.read_file",), **config),
+            workspace_dir=self.tmp_path,
+            sleep=self.sleep,
+        )
+
+
+@pytest.fixture
+async def world(tmp_path: Path) -> AsyncIterator[World]:
+    config = Config(str(DB_PACKAGE / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url(tmp_path))
+    await asyncio.to_thread(command.upgrade, config, "head")
+    engine = create_engine(database_url(tmp_path))
+    world = World(async_sessionmaker(engine, expire_on_commit=False), tmp_path)
+    async with world.factory() as session:
+        user = User(display_name="Owner", password_hash="x")  # noqa: S106
+        session.add(user)
+        await session.flush()
+        session.add(Workspace(id=world.workspace_id, owner_user_id=user.id, name="w"))
+        await session.flush()
+        ids = {"id": world.conversation_id, "workspace_id": world.workspace_id}
+        session.add(Conversation(**ids, title="c"))
+        await session.commit()
+    yield world
+    await engine.dispose()
+
+
+async def execute(
+    world: World,
+    loop: AgentLoop,
+    run_id: uuid.UUID,
+    *,
+    resume: Checkpoint | None = None,
+    cancel: asyncio.Event | None = None,
+) -> None:
+    cancel = cancel or asyncio.Event()
+    await loop.execute(world.workspace_id, run_id, resume=resume, cancel=cancel)
+
+
+async def test_a_non_retryable_provider_error_fails_the_run_without_retrying(world: World) -> None:
+    run_id = await world.new_run()
+    denied: ModelEvent = ProviderError(kind="auth", retryable=False, message="bad key")
+    adapter = ScriptedAdapter([[denied], ANSWER])
+    await execute(world, world.loop(adapter), run_id)
+
+    events = await world.store().events_after(run_id, 0)
+    errors = [e for e in events if isinstance(e, ErrorEvent)]
+    assert [(e.category, e.message, e.retryable) for e in errors] == [
+        ("provider", "bad key", False)
+    ]
+    assert len([e for e in events if isinstance(e, StepDiscarded)]) == 1
+    assert world.slept == []
+    assert len(adapter.requests) == 1
+    assert await world.store().get_state(run_id) is RunState.FAILED
+
+
+async def test_retries_stop_after_provider_retries_and_fail_the_run(world: World) -> None:
+    run_id = await world.new_run()
+    busy: ModelEvent = ProviderError(kind="server", retryable=True, message="busy")
+    adapter = ScriptedAdapter([[busy], [busy], [busy], ANSWER])
+    await execute(world, world.loop(adapter, provider_retries=2), run_id)
+
+    assert len(adapter.requests) == 3
+    assert [int(seconds) for seconds in world.slept] == [1, 2]  # jitter adds under 50 %
+    assert await world.store().get_state(run_id) is RunState.FAILED
+
+
+@pytest.mark.parametrize("state", [RunState.CANCELLING, RunState.COMPLETED])
+async def test_a_run_that_is_not_queued_or_running_is_left_alone(
+    world: World, state: RunState
+) -> None:
+    run_id = await world.new_run()
+    await world.store().transition(run_id, RunState.RUNNING)
+    await world.store().transition(run_id, state)
+    before = await world.store().events_after(run_id, 0)
+    adapter = ScriptedAdapter([ANSWER])
+    await execute(world, world.loop(adapter), run_id)
+
+    assert adapter.requests == []
+    assert await world.store().events_after(run_id, 0) == before
+
+
+async def test_a_cancel_set_before_the_first_step_calls_nothing(world: World) -> None:
+    run_id = await world.new_run()
+    cancel = asyncio.Event()
+    cancel.set()
+    adapter = ScriptedAdapter([ANSWER])
+    await execute(world, world.loop(adapter), run_id, cancel=cancel)
+
+    assert adapter.requests == []
+    assert await world.store().get_state(run_id) is RunState.RUNNING  # the supervisor settles it
+
+
+async def test_an_invalid_history_fails_the_run_as_an_internal_error(world: World) -> None:
+    run_id = await world.new_run()
+    orphan = ChatMessage(role="tool", content="r", tool_call_id="zzz")
+    messages = [ChatMessage(role="system"), orphan, ChatMessage(role="user", content="q")]
+    resume = Checkpoint(1, {"messages": [m.model_dump(mode="json") for m in messages]})
+    adapter = ScriptedAdapter([ANSWER])
+    await execute(world, world.loop(adapter), run_id, resume=resume)
+
+    events = await world.store().events_after(run_id, 0)
+    assert [e.category for e in events if isinstance(e, ErrorEvent)] == ["internal"]
+    assert adapter.requests == []
+    assert await world.store().get_state(run_id) is RunState.FAILED
+
+
+async def test_load_history_holds_earlier_runs_and_stops_at_this_runs_question(
+    world: World,
+) -> None:
+    store = world.store()
+    first = await world.new_run("First?")
+    await store.transition(first, RunState.RUNNING)
+    await store.complete_run(
+        first, text="One.", citations=[], outcome="completed_with_warnings", step_id=None
+    )
+    second = await world.new_run("Second?")
+    await world.say("Later message")
+
+    history = await store.load_history(second)
+
+    assert [(m.role, m.content) for m in history] == [
+        ("user", "First?"),
+        ("assistant", "One."),
+        ("user", "Second?"),
+    ]
+
+
+async def test_complete_run_saves_an_untrusted_answer_and_publishes_after_commit(
+    world: World,
+) -> None:
+    store = world.store()
+    run_id = await world.new_run()
+    await store.transition(run_id, RunState.RUNNING)
+    queue = world.bus.subscribe(run_id)
+    citation = FileCitation(file="leases.md", snippet="1 March")
+    await store.complete_run(
+        run_id, text="1 March.", citations=[citation], outcome="completed", step_id=None
+    )
+
+    published = [queue.get_nowait() for _ in range(queue.qsize())]
+    assert [e.type for e in published if e is not None] == [
+        "message.completed",
+        "run.state_changed",
+        "run.completed",
+    ]
+    async with scoped_session(world.factory, world.workspace_id) as session:
+        saved = (
+            await session.execute(select(Message).where(Message.run_id == run_id))
+        ).scalar_one()
+    assert (saved.role, saved.taint, saved.content) == (
+        "assistant",
+        "untrusted",
+        {"v": 1, "text": "1 March."},
+    )
+
+
+async def test_assemble_passes_tool_names_to_the_loop(world: World) -> None:
+    run_id = await world.new_run()
+    adapter = ScriptedAdapter([ANSWER])
+    runtime = assemble(
+        Settings(data_dir=world.tmp_path, kb_dir=world.tmp_path, model_name="pinned"),
+        session_factory=world.factory,
+        bus=world.bus,
+        adapter=adapter,
+        registry=world.registry,
+        owner_id="worker",
+        tool_names=("workspace.read_file",),
+    )
+    await execute(world, runtime.loop, run_id)
+
+    assert [tool.name for tool in adapter.requests[0].tools] == ["workspace.read_file"]
+    assert adapter.requests[0].model == "pinned"

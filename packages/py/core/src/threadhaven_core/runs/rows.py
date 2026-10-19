@@ -1,6 +1,7 @@
-"""Mapping between run_events rows and typed events."""
+"""Mapping between stored rows (run events, step checkpoints) and typed values."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 
@@ -9,6 +10,7 @@ from pydantic import TypeAdapter
 from threadhaven_contracts.events import RunEvent
 from threadhaven_db.models import RunEvent as RunEventRow
 
+CHECKPOINT_VERSION: Final = 1
 EVENT_ADAPTER: Final[TypeAdapter[RunEvent]] = TypeAdapter(RunEvent)
 
 # Envelope fields live in their own columns; the payload column holds everything else.
@@ -62,3 +64,21 @@ def event_from_row(row: RunEventRow) -> RunEvent:
             "step_id": row.step_id,
         }
     )
+
+
+class UnsupportedCheckpoint(Exception):
+    """Raised when a stored checkpoint's v is not CHECKPOINT_VERSION."""
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    step_idx: int
+    data: dict[str, Any]  # without the stored "v" key
+
+
+def decode_checkpoint(step_idx: int, stored: dict[str, Any]) -> Checkpoint:
+    data = dict(stored)
+    version = data.pop("v", None)
+    if version != CHECKPOINT_VERSION:
+        raise UnsupportedCheckpoint(f"checkpoint v{version!r} is not v{CHECKPOINT_VERSION}")
+    return Checkpoint(step_idx=step_idx, data=data)

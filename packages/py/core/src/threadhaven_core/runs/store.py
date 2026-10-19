@@ -7,27 +7,26 @@ reach the bus only after the transaction commits.
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from threadhaven_contracts.events import (
-    RunEvent,
-    RunStateChanged,
-    StepDiscarded,
-)
+from threadhaven_contracts.events import FileCitation, RunEvent, RunStateChanged, StepDiscarded
+from threadhaven_contracts.model_io import ChatMessage
 from threadhaven_contracts.runs import RunState, StepState
 from threadhaven_core.runs.bus import EventBus
-from threadhaven_core.runs.rows import build_event, event_from_row, event_to_row
+from threadhaven_core.runs.rows import CHECKPOINT_VERSION as CHECKPOINT_VERSION
+from threadhaven_core.runs.rows import Checkpoint as Checkpoint
+from threadhaven_core.runs.rows import UnsupportedCheckpoint as UnsupportedCheckpoint
+from threadhaven_core.runs.rows import build_event, decode_checkpoint, event_from_row, event_to_row
 from threadhaven_core.runs.states import TERMINAL, check_transition
+from threadhaven_core.runs.transcript import history_for, save_answer
 from threadhaven_db.base import utc_now
 from threadhaven_db.models import Conversation, Run, Step
 from threadhaven_db.models import RunEvent as RunEventRow
 from threadhaven_db.scoping import scoped_session
 
-CHECKPOINT_VERSION: Final = 1
 UNFINISHED: Final = (StepState.PENDING, StepState.RUNNING)
 # Run state changes only through transition(), which calls check_transition() and writes these.
 TRANSITION_ONLY: Final = frozenset({"run.state_changed", "run.completed"})
@@ -39,16 +38,6 @@ class RunNotFound(LookupError):
 
 class StepNotFound(RunNotFound):
     """Raised by a step method given a step_id that does not exist in this workspace."""
-
-
-class UnsupportedCheckpoint(Exception):
-    """Raised when a stored checkpoint's v is not CHECKPOINT_VERSION."""
-
-
-@dataclass(frozen=True)
-class Checkpoint:
-    step_idx: int
-    data: dict[str, Any]  # without the stored "v" key
 
 
 class RunStore:
@@ -155,7 +144,33 @@ class RunStore:
         self._publish_all(events)
         return [step.id for step in steps]
 
+    async def complete_run(
+        self,
+        run_id: uuid.UUID,
+        *,
+        text: str,
+        citations: list[FileCitation],
+        outcome: Literal["completed", "completed_with_warnings", "failed"],
+        step_id: uuid.UUID | None,
+    ) -> None:
+        """Save the answer, message.completed and the move to `outcome` in one transaction;
+        InvalidTransition, with nothing written, when the run cannot move to `outcome`."""
+        target = RunState(outcome)
+        async with scoped_session(self._factory, self._workspace_id, write=True) as session:
+            run = await self._require_run(session, run_id)
+            check_transition(run.state, target)
+            message = await save_answer(session, run, text)
+            fields = {"message_id": message.id, "text": text, "citations": citations}
+            done = await self._append(session, run_id, "message.completed", fields, step_id)
+            _, events = await self._transition(session, run_id, target, None)
+        self._publish_all([done, *events])
+
     # -- public read methods: default session --
+
+    async def load_history(self, run_id: uuid.UUID) -> list[ChatMessage]:
+        """The run's conversation messages up to and including this run's user message."""
+        async with scoped_session(self._factory, self._workspace_id) as session:
+            return await history_for(session, await self._require_run(session, run_id))
 
     async def last_checkpoint(self, run_id: uuid.UUID) -> Checkpoint | None:
         async with scoped_session(self._factory, self._workspace_id) as session:
@@ -167,13 +182,7 @@ class RunStore:
                 .limit(1)
             )
             step = (await session.execute(statement)).scalar_one_or_none()
-        if step is None:
-            return None
-        stored = dict(step.checkpoint)
-        version = stored.pop("v", None)
-        if version != CHECKPOINT_VERSION:
-            raise UnsupportedCheckpoint(f"checkpoint v{version!r} is not v{CHECKPOINT_VERSION}")
-        return Checkpoint(step_idx=step.idx, data=stored)
+        return None if step is None else decode_checkpoint(step.idx, step.checkpoint)
 
     async def events_after(
         self, run_id: uuid.UUID, after_seq: int, limit: int = 500

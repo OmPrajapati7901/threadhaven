@@ -43,16 +43,22 @@ def _read_text(folder: Path, path: Path) -> tuple[str, str] | None:
 
 class KeywordIndex:
     def __init__(self, db_path: str = ":memory:") -> None:
-        self._db = sqlite3.connect(db_path)
+        # Built once (possibly in a worker thread at start-up), then searched from the event
+        # loop; callers never use it from two threads at once, so the thread check is off.
+        self._db = sqlite3.connect(db_path, check_same_thread=False)
+        self._closed = False
         # The file name is stored but not searchable, so a query never matches "md" or a name.
         self._db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS kb USING fts5(file UNINDEXED, body)")
 
     def close(self) -> None:
-        self._db.close()
+        """Close the connection; later calls do nothing."""
+        if not self._closed:
+            self._closed = True
+            self._db.close()
 
     def __del__(self) -> None:
         # Callers hold the index for the life of the process; close it so GC never warns.
-        if hasattr(self, "_db"):
+        if hasattr(self, "_closed"):
             self.close()
 
     def index_folder(self, folder: Path) -> int:
