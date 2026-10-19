@@ -61,6 +61,16 @@ e2e:
     pnpm --filter @threadhaven/web exec playwright install chromium
     pnpm --filter @threadhaven/web e2e
 
+# Kill -9 recovery: the locked harness test, then one report per seed 0-4 (exits 1 on a failure).
+recovery:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export THREADHAVEN_RUN_RECOVERY=1
+    uv run pytest packages/py/evals/tests/locked/test_recovery.py
+    for seed in 0 1 2 3 4; do
+      uv run python -m threadhaven_evals.recovery.harness --seed "$seed"
+    done
+
 # Format Python and TypeScript sources in place.
 fmt:
     uv run ruff format .
