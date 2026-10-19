@@ -39,6 +39,25 @@ def scripted_answer() -> str:
     return "".join(event["text"] for event in turns[-1] if event["type"] == "text_delta")
 
 
+def scripted_effect_labels() -> list[str]:
+    """The labels of the script's fake.effect calls: every run performs each once."""
+    turns = json.loads(SCRIPT.read_text(encoding="utf-8"))["turns"]
+    calls = [event["call"] for turn in turns for event in turn if event["type"] == "tool_call"]
+    return sorted(json.loads(call["arguments_json"])["label"] for call in calls)
+
+
+def logged_effect_labels(data_dir: Path) -> dict[str, list[str]]:
+    """Each run's effect labels in effects.log (`run_id:tool_call_id<TAB>label` lines)."""
+    text = (data_dir / "effects.log").read_text(encoding="utf-8")
+    assert text.endswith("\n"), "effects.log ends with a partial line"
+    labels: dict[str, list[str]] = defaultdict(list)
+    for line in text.splitlines():
+        key, separator, label = line.partition("\t")
+        assert separator, f"malformed effects.log line {line!r}"
+        labels[key.split(":", 1)[0]].append(label)
+    return labels
+
+
 def replay_answer(events: Sequence[RunEvent]) -> str:
     """The P0-20 rule: deltas build one segment per step, step.discarded drops that step's
     segment, and the answer is the remaining segments in order."""
@@ -98,9 +117,12 @@ async def test_ten_runs_survive_five_kills_without_duplicates(tmp_path: Path) ->
     answer = scripted_answer()
     run_ids, events, answers = await read_runs(data_dir)
     assert len(run_ids) == 10
+    effects = logged_effect_labels(data_dir)
+    assert set(effects) == {str(run_id) for run_id in run_ids}
     for run_id in run_ids:
         run_events = events[run_id]
         assert replay_answer(run_events) == answer, f"run {run_id} replays a different answer"
         completed = [event for event in run_events if isinstance(event, MessageCompleted)]
         assert [event.text for event in completed] == [answer]
         assert answers[run_id] == [answer]
+        assert sorted(effects[str(run_id)]) == scripted_effect_labels()
