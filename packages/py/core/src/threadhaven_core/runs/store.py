@@ -78,6 +78,22 @@ class RunStore:
         self._publish_all(events)
         return changed
 
+    async def transition_as(
+        self, run_id: uuid.UUID, target: RunState, owner: str, reason: str | None = None
+    ) -> RunStateChanged | None:
+        """Transition only while `owner` holds the run's lease, checked in the same write (a
+        fence against a stale owner). Returns None and writes nothing when it does not; a
+        terminal target also clears the lease in that write."""
+        async with scoped_session(self._factory, self._workspace_id, write=True) as session:
+            run = await self._require_run(session, run_id)
+            if run.lease_owner != owner:
+                return None
+            changed, events = await self._transition(session, run_id, target, reason)
+            if target in TERMINAL:
+                run.lease_owner, run.lease_expires_at = None, None
+        self._publish_all(events)
+        return changed
+
     async def append(
         self,
         run_id: uuid.UUID,

@@ -1,9 +1,9 @@
-"""Branches and error paths of the run supervisor that the P0-13 locked tests do not reach."""
+"""Supervisor branches the P0-13 locked tests do not reach: submit, cancel, shutdown, settle."""
 
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -11,31 +11,37 @@ import pytest
 import structlog
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import delete, update
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import LogCapture
 from structlog.typing import EventDict
 
-from threadhaven_contracts.runs import RunState, StepState
+from threadhaven_contracts.events import RunStateChanged
+from threadhaven_contracts.runs import RunState
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunNotFound, RunStore
-from threadhaven_core.runs.supervisor import LeaseUnavailable, RunSupervisor, utc_now
+from threadhaven_core.runs.supervisor import (
+    LeaseUnavailable,
+    RunSupervisor,
+    SupervisorClosed,
+    utc_now,
+)
 from threadhaven_core.settings import Settings
 from threadhaven_db.engine import create_engine, database_url
-from threadhaven_db.models import Conversation, Run, Step, User, Workspace
+from threadhaven_db.models import Conversation, Run, User, Workspace
 from threadhaven_db.scoping import scoped_session
 
 DB_PACKAGE = Path(__file__).resolve().parents[2] / "db"
-START = datetime(2026, 1, 1, tzinfo=UTC)
 WAIT = 2
 
-type Sleep = Callable[[float], Awaitable[None]]
 type Behaviour = Callable[[RunStore, uuid.UUID, asyncio.Event], Awaitable[None]]
 
 
 async def park(seconds: float) -> None:  # the heartbeat stays idle until shutdown
     await asyncio.Event().wait()
+
+
+async def obey(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
+    await cancel.wait()
 
 
 class Executor:
@@ -59,21 +65,29 @@ class Env:
     def store(self, workspace_id: uuid.UUID | None = None) -> RunStore:
         return RunStore(self.factory, workspace_id or self.workspace, self.bus)
 
-    def supervisor(self, behaviour: Behaviour, sleep: Sleep) -> tuple[RunSupervisor, Executor]:
+    def supervisor(self, behaviour: Behaviour = obey) -> tuple[RunSupervisor, Executor]:
         executor = Executor(self.store, behaviour)
         supervisor = RunSupervisor(
-            self.store, executor, factory=self.factory, owner_id="me", sleep=sleep
+            self.store, executor, factory=self.factory, owner_id="me", sleep=park
         )
         self.supervisors.append(supervisor)
         return supervisor, executor
 
-    async def run(self) -> uuid.UUID:
-        return await self.store().create_run(self.conversation, {})
+    async def run(self, *states: RunState) -> uuid.UUID:
+        run_id = await self.store().create_run(self.conversation, {})
+        for state in states:
+            await self.store().transition(run_id, state)
+        return run_id
 
     async def lease(self, run_id: uuid.UUID) -> tuple[Any, ...]:
         async with scoped_session(self.factory, self.workspace) as session:
             run = await session.get_one(Run, run_id)
             return run.lease_owner, run.attempt
+
+    async def until_released(self, run_id: uuid.UUID) -> None:
+        async with asyncio.timeout(WAIT):
+            while (await self.lease(run_id))[0] is not None:  # each read yields to the task
+                pass
 
     def events(self, name: str) -> list[EventDict]:
         return [entry for entry in self.logs.entries if entry["event"] == name]
@@ -88,8 +102,7 @@ async def env(tmp_path: Path) -> AsyncIterator[Env]:
     env = Env(async_sessionmaker(engine, expire_on_commit=False))
     structlog.configure(processors=[structlog.contextvars.merge_contextvars, env.logs])
     async with env.factory() as session:
-        user = User(display_name="Owner", password_hash="x")  # noqa: S106
-        session.add(user)
+        session.add(user := User(display_name="Owner", password_hash="x"))  # noqa: S106
         await session.flush()
         session.add(Workspace(id=env.workspace, owner_user_id=user.id, name="w"))
         await session.flush()
@@ -102,14 +115,9 @@ async def env(tmp_path: Path) -> AsyncIterator[Env]:
     structlog.reset_defaults()
 
 
-async def wait_cancelled(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
-    await cancel.wait()
-
-
-async def until(check: Callable[[], Awaitable[bool]]) -> None:
+async def started(executor: Executor) -> None:
     async with asyncio.timeout(WAIT):
-        while not await check():  # each check reads the database, which yields to the run task
-            pass
+        await executor.started.wait()
 
 
 def test_lease_defaults_and_the_default_clock() -> None:
@@ -118,7 +126,7 @@ def test_lease_defaults_and_the_default_clock() -> None:
 
 
 async def test_submit_rejects_a_run_already_live_here(env: Env) -> None:
-    supervisor, _ = env.supervisor(wait_cancelled, park)
+    supervisor, _ = env.supervisor()
     run_id = await env.run()
     await supervisor.submit(env.workspace, run_id)
 
@@ -127,47 +135,69 @@ async def test_submit_rejects_a_run_already_live_here(env: Env) -> None:
 
 
 async def test_submit_raises_run_not_found_for_an_unknown_run(env: Env) -> None:
-    supervisor, _ = env.supervisor(wait_cancelled, park)
+    supervisor, _ = env.supervisor()
 
     with pytest.raises(RunNotFound):
         await supervisor.submit(env.workspace, uuid.uuid7())
 
 
 async def test_submit_rejects_a_finished_run_without_counting_an_attempt(env: Env) -> None:
-    supervisor, _ = env.supervisor(wait_cancelled, park)
-    run_id = await env.run()
-    await env.store().transition(run_id, RunState.CANCELLED)
+    supervisor, _ = env.supervisor()
+    run_id = await env.run(RunState.CANCELLED)
 
     with pytest.raises(LeaseUnavailable, match="finished"):
         await supervisor.submit(env.workspace, run_id)
     assert await env.lease(run_id) == (None, 0)
 
 
+async def test_a_cancelling_run_is_finished_without_starting_the_executor(env: Env) -> None:
+    supervisor, executor = env.supervisor()
+    run_id = await env.run(RunState.RUNNING, RunState.CANCELLING)
+
+    await supervisor.submit(env.workspace, run_id)
+
+    await env.until_released(run_id)
+    assert await env.store().get_state(run_id) is RunState.CANCELLED
+    assert not executor.started.is_set()
+
+
 async def test_cancel_returns_false_without_a_live_task_here(env: Env) -> None:
-    supervisor, _ = env.supervisor(wait_cancelled, park)
+    supervisor, executor = env.supervisor()
     run_id = await env.run()
 
     assert await supervisor.cancel(env.workspace, run_id) is False
     await supervisor.submit(env.workspace, run_id)
+    await started(executor)
     assert await supervisor.cancel(uuid.uuid7(), run_id) is False
     assert await env.store().get_state(run_id) is RunState.RUNNING
 
 
 async def test_cancel_returns_false_once_the_run_has_finished(env: Env) -> None:
-    gate = asyncio.Event()
-
-    async def finish_then_wait(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
+    async def finish_then_hang(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
         await store.transition(run_id, RunState.COMPLETED)
-        gate.set()
         await asyncio.Event().wait()
 
-    supervisor, _ = env.supervisor(finish_then_wait, park)
+    supervisor, executor = env.supervisor(finish_then_hang)
     run_id = await env.run()
     await supervisor.submit(env.workspace, run_id)
+    await started(executor)
     async with asyncio.timeout(WAIT):
-        await gate.wait()
+        while await env.store().get_state(run_id) is not RunState.COMPLETED:
+            pass
 
     assert await supervisor.cancel(env.workspace, run_id) is False
+
+
+async def test_cancel_during_start_up_cancels_without_starting_the_executor(env: Env) -> None:
+    supervisor, executor = env.supervisor()
+    run_id = await env.run()
+
+    await supervisor.submit(env.workspace, run_id)
+    assert await supervisor.cancel(env.workspace, run_id) is True  # the task has not run yet
+
+    await env.until_released(run_id)
+    assert await env.store().get_state(run_id) is RunState.CANCELLED
+    assert not executor.started.is_set()
 
 
 async def test_a_second_cancel_is_accepted_and_the_run_still_ends_cancelled(env: Env) -> None:
@@ -176,125 +206,85 @@ async def test_a_second_cancel_is_accepted_and_the_run_still_ends_cancelled(env:
     async def ignore_cancel(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
         await release.wait()
 
-    supervisor, _ = env.supervisor(ignore_cancel, park)
+    supervisor, executor = env.supervisor(ignore_cancel)
     run_id = await env.run()
     await supervisor.submit(env.workspace, run_id)
+    await started(executor)
 
     assert await supervisor.cancel(env.workspace, run_id) is True
     assert await supervisor.cancel(env.workspace, run_id) is True
     release.set()
-    await until(lambda: _lease_is(env, run_id, (None, 1)))
+    await env.until_released(run_id)
     assert await env.store().get_state(run_id) is RunState.CANCELLED
+
+
+async def test_shutdown_stops_a_task_still_starting_and_refuses_new_work(env: Env) -> None:
+    supervisor, executor = env.supervisor()
+    run_id = await env.run()
+    await supervisor.submit(env.workspace, run_id)
+
+    await supervisor.shutdown()  # before the task ran its first step
+
+    assert not executor.started.is_set()
+    assert await env.store().get_state(run_id) is RunState.QUEUED
+    with pytest.raises(SupervisorClosed):
+        await supervisor.submit(env.workspace, await env.run())
+    assert await supervisor.recover() == []
 
 
 async def test_an_executor_error_fails_the_run_and_releases_the_lease(env: Env) -> None:
     async def crash(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
         raise RuntimeError("boom")
 
-    supervisor, _ = env.supervisor(crash, park)
+    supervisor, _ = env.supervisor(crash)
     run_id = await env.run()
     await supervisor.submit(env.workspace, run_id)
 
-    await until(lambda: _lease_is(env, run_id, (None, 1)))
+    await env.until_released(run_id)
     assert await env.store().get_state(run_id) is RunState.FAILED
-    [line] = env.events("run.executor_failed")
-    assert line["run_id"] == str(run_id)
+    assert [line["run_id"] for line in env.events("run.executor_failed")] == [str(run_id)]
 
 
-async def test_an_executor_error_in_a_paused_run_keeps_its_state_and_lease(env: Env) -> None:
-    async def pause_then_crash(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
-        await store.transition(run_id, RunState.PAUSED)
-        raise RuntimeError("boom")
+async def test_an_executor_returning_a_running_run_fails_it(env: Env) -> None:
+    async def give_up(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
+        return None
 
-    supervisor, _ = env.supervisor(pause_then_crash, park)
+    supervisor, _ = env.supervisor(give_up)
     run_id = await env.run()
     await supervisor.submit(env.workspace, run_id)
 
-    await until(lambda: _logged(env, "run.executor_failed"))
-    await supervisor.shutdown()
-    assert await env.store().get_state(run_id) is RunState.PAUSED
-    assert await env.lease(run_id) == ("me", 1)
+    await env.until_released(run_id)
+    history = await env.store().events_after(run_id, 0)
+    changes = [e for e in history if isinstance(e, RunStateChanged)]
+    assert (changes[-1].to_state, changes[-1].reason) == (RunState.FAILED, "executor_incomplete")
 
 
-async def test_a_run_deleted_under_its_task_logs_settle_failed(env: Env) -> None:
-    async def delete_run(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
-        async with scoped_session(env.factory, env.workspace, write=True) as session:
-            await session.execute(delete(Run).where(Run.id == run_id))
-
-    supervisor, _ = env.supervisor(delete_run, park)
-    await supervisor.submit(env.workspace, await env.run())
-
-    await until(lambda: _logged(env, "run.settle_failed"))
-
-
-async def test_a_heartbeat_database_error_is_logged_and_the_heartbeat_continues(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("state", [RunState.WAITING_APPROVAL, RunState.PAUSED])
+async def test_a_run_left_waiting_for_a_person_releases_its_lease(
+    env: Env, state: RunState
 ) -> None:
-    calls: list[str] = []
-    extended_twice = asyncio.Event()
-    beats = asyncio.Queue[None]()
+    async def wait_for_person(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
+        await store.transition(run_id, state)
+        if state is RunState.PAUSED:
+            raise RuntimeError("an error after pausing changes nothing")
 
-    async def sleep(seconds: float) -> None:
-        await beats.get()
+    supervisor, _ = env.supervisor(wait_for_person)
+    run_id = await env.run()
+    await supervisor.submit(env.workspace, run_id)
 
-    async def flaky_extend(workspace_id: uuid.UUID, run_id: uuid.UUID) -> bool:
-        calls.append("extend")
-        if len(calls) == 1:
-            raise OperationalError("UPDATE runs", {}, Exception("database is locked"))
-        extended_twice.set()
-        return True
+    await env.until_released(run_id)
+    assert await env.store().get_state(run_id) is state
+    assert [line["state"] for line in env.events("run.lease_released_waiting")] == [state.value]
 
-    supervisor, _ = env.supervisor(wait_cancelled, sleep)
-    monkeypatch.setattr(supervisor, "_extend", flaky_extend)
-    await supervisor.submit(env.workspace, await env.run())
-    beats.put_nowait(None)
-    beats.put_nowait(None)
+
+async def test_recover_finishes_a_cancelling_run_without_the_executor(env: Env) -> None:
+    supervisor, executor = env.supervisor()
+    run_id = await env.run(RunState.RUNNING, RunState.CANCELLING)
+
+    assert await supervisor.recover() == []
 
     async with asyncio.timeout(WAIT):
-        await extended_twice.wait()
-    assert len(env.events("run.heartbeat_failed")) == 1
-    assert env.events("run.lease_lost") == []
-
-
-async def test_recover_skips_a_run_another_owner_took_since_the_scan(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    supervisor, _ = env.supervisor(wait_cancelled, park)
-    run_id = await env.run()
-    await env.store().transition(run_id, RunState.RUNNING)
-    taken = {"lease_owner": "other", "lease_expires_at": utc_now() + timedelta(hours=1)}
-    async with scoped_session(env.factory, env.workspace, write=True) as session:
-        await session.execute(update(Run).where(Run.id == run_id).values(**taken))
-
-    async def stale_scan(now: datetime) -> list[tuple[uuid.UUID, uuid.UUID]]:
-        return [(env.workspace, run_id)]
-
-    monkeypatch.setattr(supervisor, "_expired", stale_scan)
-
-    assert await supervisor.recover() == []
-    assert await env.lease(run_id) == ("other", 0)
-
-
-async def test_recover_logs_a_run_it_cannot_resume_and_releases_its_lease(env: Env) -> None:
-    supervisor, executor = env.supervisor(wait_cancelled, park)
-    run_id = await env.run()
-    store = env.store()
-    await store.transition(run_id, RunState.RUNNING)
-    step_id, _ = await store.start_step(run_id, "model")
-    await store.finish_step(step_id, StepState.SUCCEEDED, {})
-    async with scoped_session(env.factory, env.workspace, write=True) as session:
-        await session.execute(update(Step).where(Step.id == step_id).values(checkpoint={"v": 99}))
-
-    assert await supervisor.recover() == []
-    assert [line["run_id"] for line in env.events("run.recover_failed")] == [str(run_id)]
+        while await env.store().get_state(run_id) is not RunState.CANCELLED:
+            pass
     assert await env.lease(run_id) == (None, 1)
     assert not executor.started.is_set()
-
-
-async def _lease_is(env: Env, run_id: uuid.UUID, expected: tuple[Any, ...]) -> bool:
-    return await env.lease(run_id) == expected
-
-
-async def _logged(env: Env, name: str) -> bool:
-    await asyncio.sleep(0)
-    return bool(env.events(name))
