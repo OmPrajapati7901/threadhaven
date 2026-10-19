@@ -2,11 +2,12 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum as PyEnum
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import JSON, Enum, ForeignKey, String, UniqueConstraint, Uuid
+from sqlalchemy import JSON, Enum, ForeignKey, Numeric, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from threadhaven_contracts.runs import RunState, StepState
@@ -141,3 +142,22 @@ class RunEvent(WorkspaceOwned, Base):
     type: Mapped[str] = mapped_column(String)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class UsageRecord(WorkspaceOwned, Base):
+    __tablename__ = "usage_records"
+
+    id: Mapped[uuid.UUID] = pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    step_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("steps.id", ondelete="SET NULL"))
+    connection_label: Mapped[str] = mapped_column(
+        string_enum("connection_label", "local", "plan", "free-tier", "paid-api")
+    )
+    model_name: Mapped[str] = mapped_column(String)
+    served_model: Mapped[str | None] = mapped_column(String)
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    cached_tokens: Mapped[int]
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    latency_ms: Mapped[int]
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
