@@ -1,5 +1,6 @@
 """Branch tests for the composition root: key parsing, Keychain failures and the fake script."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -42,3 +43,13 @@ def test_the_key_comes_from_the_keychain_for_a_configured_ref() -> None:
         build_adapter(settings)
 
     get_password.assert_called_once_with("omniroute", "me")
+
+
+def test_fake_provider_forwards_the_configured_delay() -> None:
+    settings = Settings(model_provider="fake", fake_script=Path("script.json"), fake_delay_s=0.25)
+
+    with patch("threadhaven_api.wiring.ScriptedAdapter.from_json") as from_json:
+        adapter = build_adapter(settings)
+
+    from_json.assert_called_once_with(settings.fake_script, delay_s=0.25)
+    assert adapter is from_json.return_value

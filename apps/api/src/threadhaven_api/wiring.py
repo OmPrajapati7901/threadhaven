@@ -36,7 +36,7 @@ def build_adapter(settings: Settings) -> ModelAdapter:
         case "fake":
             if settings.fake_script is None:
                 raise ValueError("model_provider 'fake' needs fake_script")
-            return ScriptedAdapter.from_json(settings.fake_script)
+            return ScriptedAdapter.from_json(settings.fake_script, delay_s=settings.fake_delay_s)
         case "openai_compat":
             if settings.model_name in UNPINNED_MODEL_NAMES:
                 raise ValueError("model_name must be pinned to a model id, not empty or 'auto'")

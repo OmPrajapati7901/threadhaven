@@ -9,6 +9,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { authStatusQuery, meQuery } from "./api.ts";
+import { Chat } from "./routes/Chat.tsx";
 import { Conversations } from "./routes/Conversations.tsx";
 import { Login } from "./routes/Login.tsx";
 import { Setup } from "./routes/Setup.tsx";
@@ -79,12 +80,11 @@ const conversationsRoute = createRoute({
   component: Conversations,
 });
 
-// The chat view is built in P0-20; this keeps the "New conversation" target a real route.
 const conversationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/c/$id",
   beforeLoad: ({ context }) => signedInOrRedirect(context.queryClient),
-  component: () => <h1 className="text-2xl font-semibold">Conversation</h1>,
+  component: Chat,
 });
 
 const routeTree = rootRoute.addChildren([
