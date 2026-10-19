@@ -31,7 +31,7 @@ card is implemented there, so `main` stays green.
 | 16 | [P0-13](P0-13.md) | Run supervisor: leases, heartbeats and resume | L | Architect | P0-12, spike S4 | 8–10 | Done |
 | 17 | [P0-14](P0-14.md) | Run event stream (SSE) with replay | M | Implementer | P0-07, P0-12 | 6–8 | Done |
 | 18 | [P0-15](P0-15.md) | Run events in OpenAPI and the TypeScript client | M | Implementer | P0-04, P0-14 | 3–4 | Done |
-| 19 | [P0-24](P0-24.md) | Conversations and runs API | M | Implementer | P0-07, P0-12, P0-13 | 4–6 | Draft |
+| 19 | [P0-24](P0-24.md) | Conversations and runs API | M | Implementer | P0-07, P0-12, P0-13 | 4–6 | Done |
 | 20 | [P0-18](P0-18.md) | Agent loop v0 | L | Architect | P0-11, P0-13, P0-16, P0-17, P0-24 | 11–15 | Draft |
 | 21 | [P0-21](P0-21.md) | Usage ledger and run budgets | M | Implementer | P0-18 | 5–6 | Draft |
 | 22 | [P0-19](P0-19.md) | Web shell: UI package, routing, setup, login and list | M | Implementer | P0-04, P0-07, P0-24 | 6–8 | Draft |
