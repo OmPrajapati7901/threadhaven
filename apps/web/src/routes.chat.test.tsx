@@ -51,7 +51,7 @@ it("loads history, subscribes to an active latest run, and announces completion 
   expect(await screen.findByLabelText("Message")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   expect(await screen.findByText(/Earlier/)).toBeVisible();
-  expect(FakeSource.instances[0]?.url).toBe("/api/v1/runs/r/events");
+  await waitFor(() => expect(FakeSource.instances[0]?.url).toBe("/api/v1/runs/r/events"));
   const source = FakeSource.instances[0] as FakeSource;
   act(() => {
     source.frame("message.delta", { seq: 1, message_id: "s", text: "secret tokens" });
@@ -143,6 +143,7 @@ it("re-enables the input when the run reaches a terminal state without run.compl
   stubApi(routes("running"));
   renderApp("/c/c");
   expect(await screen.findByLabelText("Message")).toBeDisabled();
+  await waitFor(() => expect(FakeSource.instances).toHaveLength(1));
   const source = FakeSource.instances[0] as FakeSource;
   act(() =>
     source.frame("run.state_changed", {
