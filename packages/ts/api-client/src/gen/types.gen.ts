@@ -16,6 +16,53 @@ export type AuthStatus = {
 };
 
 /**
+ * ConversationCreate
+ */
+export type ConversationCreate = {
+  /**
+   * Title
+   */
+  title?: string;
+};
+
+/**
+ * ConversationDetail
+ */
+export type ConversationDetail = {
+  /**
+   * Created At
+   */
+  created_at: string;
+  /**
+   * Id
+   */
+  id: string;
+  latest_run: RunSummary | null;
+  /**
+   * Title
+   */
+  title: string;
+};
+
+/**
+ * ConversationSummary
+ */
+export type ConversationSummary = {
+  /**
+   * Created At
+   */
+  created_at: string;
+  /**
+   * Id
+   */
+  id: string;
+  /**
+   * Title
+   */
+  title: string;
+};
+
+/**
  * ErrorEvent
  */
 export type ErrorEvent = {
@@ -204,6 +251,36 @@ export type MessageDelta = {
 };
 
 /**
+ * MessageOut
+ */
+export type MessageOut = {
+  /**
+   * Created At
+   */
+  created_at: string;
+  /**
+   * Id
+   */
+  id: string;
+  /**
+   * Role
+   */
+  role: "user" | "assistant" | "system" | "tool";
+  /**
+   * Run Id
+   */
+  run_id: string | null;
+  /**
+   * Seq
+   */
+  seq: number;
+  /**
+   * Text
+   */
+  text: string;
+};
+
+/**
  * RunCompleted
  */
 export type RunCompleted = {
@@ -267,6 +344,20 @@ export type RunEvent =
     } & StepDiscarded);
 
 /**
+ * RunStarted
+ */
+export type RunStarted = {
+  /**
+   * Events Url
+   */
+  events_url: string;
+  /**
+   * Run Id
+   */
+  run_id: string;
+};
+
+/**
  * RunState
  */
 export type RunState =
@@ -318,6 +409,25 @@ export type RunStateChanged = {
 };
 
 /**
+ * RunSummary
+ */
+export type RunSummary = {
+  /**
+   * Conversation Id
+   */
+  conversation_id: string;
+  /**
+   * Created At
+   */
+  created_at: string;
+  /**
+   * Id
+   */
+  id: string;
+  state: RunState;
+};
+
+/**
  * SetupRequest
  */
 export type SetupRequest = {
@@ -329,6 +439,16 @@ export type SetupRequest = {
    * Password
    */
   password: string;
+};
+
+/**
+ * StartRunRequest
+ */
+export type StartRunRequest = {
+  /**
+   * Message
+   */
+  message: string;
 };
 
 /**
@@ -619,6 +739,143 @@ export type GetAuthStatusResponses = {
 
 export type GetAuthStatusResponse = GetAuthStatusResponses[keyof GetAuthStatusResponses];
 
+export type ListConversationsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/conversations";
+};
+
+export type ListConversationsResponses = {
+  /**
+   * Response Listconversations
+   *
+   * Successful Response
+   */
+  200: Array<ConversationSummary>;
+};
+
+export type ListConversationsResponse =
+  ListConversationsResponses[keyof ListConversationsResponses];
+
+export type CreateConversationData = {
+  body: ConversationCreate;
+  path?: never;
+  query?: never;
+  url: "/api/v1/conversations";
+};
+
+export type CreateConversationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type CreateConversationError = CreateConversationErrors[keyof CreateConversationErrors];
+
+export type CreateConversationResponses = {
+  /**
+   * Successful Response
+   */
+  201: ConversationSummary;
+};
+
+export type CreateConversationResponse =
+  CreateConversationResponses[keyof CreateConversationResponses];
+
+export type GetConversationData = {
+  body?: never;
+  path: {
+    /**
+     * Conversation Id
+     */
+    conversation_id: string;
+  };
+  query?: never;
+  url: "/api/v1/conversations/{conversation_id}";
+};
+
+export type GetConversationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetConversationError = GetConversationErrors[keyof GetConversationErrors];
+
+export type GetConversationResponses = {
+  /**
+   * Successful Response
+   */
+  200: ConversationDetail;
+};
+
+export type GetConversationResponse = GetConversationResponses[keyof GetConversationResponses];
+
+export type ListMessagesData = {
+  body?: never;
+  path: {
+    /**
+     * Conversation Id
+     */
+    conversation_id: string;
+  };
+  query?: never;
+  url: "/api/v1/conversations/{conversation_id}/messages";
+};
+
+export type ListMessagesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type ListMessagesError = ListMessagesErrors[keyof ListMessagesErrors];
+
+export type ListMessagesResponses = {
+  /**
+   * Response Listmessages
+   *
+   * Successful Response
+   */
+  200: Array<MessageOut>;
+};
+
+export type ListMessagesResponse = ListMessagesResponses[keyof ListMessagesResponses];
+
+export type StartRunData = {
+  body: StartRunRequest;
+  path: {
+    /**
+     * Conversation Id
+     */
+    conversation_id: string;
+  };
+  query?: never;
+  url: "/api/v1/conversations/{conversation_id}/runs";
+};
+
+export type StartRunErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type StartRunError = StartRunErrors[keyof StartRunErrors];
+
+export type StartRunResponses = {
+  /**
+   * Successful Response
+   */
+  202: RunStarted;
+};
+
+export type StartRunResponse = StartRunResponses[keyof StartRunResponses];
+
 export type GetHealthData = {
   body?: never;
   path?: never;
@@ -634,6 +891,64 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type GetRunData = {
+  body?: never;
+  path: {
+    /**
+     * Run Id
+     */
+    run_id: string;
+  };
+  query?: never;
+  url: "/api/v1/runs/{run_id}";
+};
+
+export type GetRunErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetRunError = GetRunErrors[keyof GetRunErrors];
+
+export type GetRunResponses = {
+  /**
+   * Successful Response
+   */
+  200: RunSummary;
+};
+
+export type GetRunResponse = GetRunResponses[keyof GetRunResponses];
+
+export type CancelRunData = {
+  body?: never;
+  path: {
+    /**
+     * Run Id
+     */
+    run_id: string;
+  };
+  query?: never;
+  url: "/api/v1/runs/{run_id}/cancel";
+};
+
+export type CancelRunErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type CancelRunError = CancelRunErrors[keyof CancelRunErrors];
+
+export type CancelRunResponses = {
+  /**
+   * Successful Response
+   */
+  202: unknown;
+};
 
 export type StreamRunEventsData = {
   body?: never;

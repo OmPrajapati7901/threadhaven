@@ -57,7 +57,7 @@ class Env:
 
     async def wait_for_state(self, run_id: str, wanted: str) -> None:
         async with asyncio.timeout(TIMEOUT):
-            while (await self.client.get(f"{BASE}/runs/{run_id}")).json()["state"] != wanted:
+            while (await self.client.get(f"{BASE}/runs/{run_id}")).json()["state"] != wanted:  # noqa: ASYNC110 (polls a state over HTTP)
                 await asyncio.sleep(0.01)
 
     async def create(self, title: str | None = None) -> Response:
