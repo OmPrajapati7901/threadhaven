@@ -40,7 +40,9 @@ any TypeScript package (`scripts/check_ts_deps.py`).
 - Run state changes only through `check_transition()`; tool calls only through `policy.decide()`
   (an unknown tool name never reaches a tool: the registry answers it directly).
 - UI: add components with the shadcn CLI into packages/ts/ui; no other UI kit, no hand-rolled primitives.
-- Secrets come from the vault at call time; never from `.env`, never in prompts, logs or events.
+- Secrets come from the vault at call time, never in prompts, logs or events. The one exception is
+  the owner's development fallback: `THREADHAVEN_MODEL_API_KEY` in a git-ignored `.env`, read only
+  by the app's entry point and only when no Keychain ref is set. Code never reads `.env` itself.
 
 ## Design invariants (every card and every review)
 - Enforcement is a direct call that fails closed (policy, budgets, workspace scoping). Observers

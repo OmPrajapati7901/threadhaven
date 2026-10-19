@@ -20,7 +20,9 @@ Before ANY commit:
 
 - NEVER hardcode secrets in source code
 - Secrets live in the vault (plan section 9) and are read at call time; environment variables hold
-  only the vault key path, never a secret, and nothing is loaded from `.env`
+  only the vault key path, never a secret. The one exception is the owner's development fallback,
+  `THREADHAVEN_MODEL_API_KEY` in a git-ignored `.env`, used only when no Keychain ref is set; the
+  app's entry point loads `.env`, never other code
 - Never put secrets in prompts, logs or events
 - Rotate any secrets that may have been exposed
 

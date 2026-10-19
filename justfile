@@ -7,7 +7,11 @@ default:
     @just --list
 
 # Run the API (uvicorn on :8000) and the web app (Vite on :5173, proxying /api).
+# A git-ignored .env at the repo root is exported for this recipe only (see .env.example).
 dev: migrate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -f .env ]]; then set -a; source ./.env; set +a; fi
     pnpm turbo run dev
 
 # Create or upgrade the local database at .data/threadhaven.db.

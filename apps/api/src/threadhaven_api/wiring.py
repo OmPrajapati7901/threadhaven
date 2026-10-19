@@ -1,4 +1,4 @@
-"""Composition root: builds the model adapter from settings and the Keychain."""
+"""Composition root: builds the model adapter from settings and the Keychain (or a dev key)."""
 
 import keyring
 from keyring.errors import KeyringError
@@ -31,6 +31,13 @@ def read_key(ref: str | None) -> str:
     return key
 
 
+def resolve_key(settings: Settings) -> str:
+    """The Keychain ref when set, else the development key from settings, else "local"."""
+    if settings.model_key_ref or settings.model_api_key is None:
+        return read_key(settings.model_key_ref)
+    return settings.model_api_key.get_secret_value()
+
+
 def build_adapter(settings: Settings) -> ModelAdapter:
     match settings.model_provider:
         case "fake":
@@ -43,5 +50,5 @@ def build_adapter(settings: Settings) -> ModelAdapter:
             return OpenAICompatAdapter(
                 base_url=settings.model_base_url,
                 model=settings.model_name,
-                api_key=read_key(settings.model_key_ref),
+                api_key=resolve_key(settings),
             )
