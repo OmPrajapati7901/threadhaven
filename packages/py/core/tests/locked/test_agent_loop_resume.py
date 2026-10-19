@@ -1,0 +1,242 @@
+"""Locked tests for P0-18: the agent loop across crashes, resumes and cancels. A crash is the
+executor task cancelled at an await point; the resume is a new loop given the last checkpoint."""
+
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+
+import pytest
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from threadhaven_contracts.events import MessageCompleted, MessageDelta, RunCompleted, StepDiscarded
+from threadhaven_contracts.model_io import (
+    Finished,
+    ModelEvent,
+    TextDelta,
+    ToolCall,
+    ToolCallReady,
+    Usage,
+)
+from threadhaven_contracts.runs import RunState
+from threadhaven_contracts.tools import EffectClass, ToolResult
+from threadhaven_core.interfaces.tools import ToolContext, ToolDefinition
+from threadhaven_core.loop.agent import AgentLoop
+from threadhaven_core.runs.bus import EventBus
+from threadhaven_core.runs.store import RunStore
+from threadhaven_core.runs.supervisor import RunSupervisor
+from threadhaven_core.tools.registry import ToolRegistry
+from threadhaven_providers.fake import ScriptedAdapter
+
+type Scope = tuple[uuid.UUID, uuid.UUID]
+type Answers = Callable[[uuid.UUID], Awaitable[list[str]]]
+type NewRun = Callable[..., Awaitable[uuid.UUID]]
+type MakeLoop = Callable[..., AgentLoop]
+
+WAIT = 5  # seconds: the upper bound of a handshake, never a sleep
+USAGE = Usage(input_tokens=20, output_tokens=8)
+ANSWER = "Your lease renews on 1 March, see leases.md."
+
+
+def answer(*parts: str) -> list[ModelEvent]:
+    return [*(TextDelta(text=part) for part in parts), USAGE, Finished(reason="stop")]
+
+
+def calls(*ids: str, tool: str = "notes.find") -> list[ModelEvent]:
+    ready = [ToolCallReady(call=ToolCall(id=i, name=tool, arguments_json="{}")) for i in ids]
+    return [*ready, USAGE, Finished(reason="tool_calls")]
+
+
+class Gate:
+    """ScriptedAdapter's sleep: each call advances the fake clock 20 ms; call `park_at` parks
+    until `release` is set (a crash or a cancel lands there)."""
+
+    def __init__(self, park_at: int) -> None:
+        self.now, self.calls, self.park_at = 0.0, 0, park_at
+        self.parked, self.release = asyncio.Event(), asyncio.Event()
+
+    def clock(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.calls += 1
+        self.now += 0.02
+        if self.calls == self.park_at:
+            self.parked.set()
+            await self.release.wait()
+
+
+async def wait_for(event: asyncio.Event) -> None:
+    async with asyncio.timeout(WAIT):
+        await event.wait()
+
+
+async def crash(task: asyncio.Task[None], parked: asyncio.Event) -> None:
+    await wait_for(parked)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+class NoArgs(BaseModel):
+    pass
+
+
+class NotesTool:
+    """A read_local tool that records each call id and reports a hit in leases.md; while
+    `park_on` names a call id, that call parks forever (the crash lands there)."""
+
+    def __init__(self, park_on: str | None = None) -> None:
+        self.seen: list[str] = []
+        self.park_on = park_on
+        self.parked = asyncio.Event()
+
+    async def handle(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
+        self.seen.append(ctx.tool_call_id)
+        if ctx.tool_call_id == self.park_on:
+            self.parked.set()
+            await asyncio.Event().wait()
+        hits = [{"file": "leases.md", "snippet": "renewal date is 1 March", "score": -1.0}]
+        return ToolResult(ok=True, content="1. leases.md: renewal", data={"hits": hits})
+
+    def definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="notes.find",
+            version="1",
+            description="Find notes. Example: {}",
+            args_model=NoArgs,
+            effect=EffectClass.READ_LOCAL,
+            idempotent=True,
+            timeout_s=60,
+            handler=self.handle,
+        )
+
+
+def start(loop: AgentLoop, scope: Scope, run_id: uuid.UUID) -> asyncio.Task[None]:
+    return asyncio.create_task(loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event()))
+
+
+async def resume(loop: AgentLoop, store: RunStore, scope: Scope, run_id: uuid.UUID) -> None:
+    checkpoint = await store.last_checkpoint(run_id)
+    await loop.execute(scope[0], run_id, resume=checkpoint, cancel=asyncio.Event())
+
+
+async def test_resume_from_a_checkpoint_does_not_repeat_finished_steps(
+    store: RunStore,
+    scope: Scope,
+    new_run: NewRun,
+    make_loop: MakeLoop,
+    registry: ToolRegistry,
+    answers: Answers,
+) -> None:
+    notes = NotesTool()
+    registry.register(notes.definition())
+    run_id = await new_run()
+    gate = Gate(park_at=5)  # turn 1 has three events; park inside turn 2's answer
+    first = ScriptedAdapter([calls("c1"), answer("Your lease ", "renews")], sleep=gate.sleep)
+    await crash(start(make_loop(first, clock=gate.clock), scope, run_id), gate.parked)
+
+    second = ScriptedAdapter([answer(ANSWER)])
+    await resume(make_loop(second), store, scope, run_id)
+
+    assert notes.seen == ["c1"]
+    assert len(second.requests) == 1
+    assert [m.role for m in second.requests[0].messages][-2:] == ["assistant", "tool"]
+    assert await answers(run_id) == [ANSWER]
+    assert await store.get_state(run_id) is RunState.COMPLETED  # the hit survived the crash
+
+
+async def test_resume_after_a_crash_while_streaming_discards_the_step_and_saves_one_answer(
+    store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
+) -> None:
+    run_id = await new_run()
+    gate = Gate(park_at=4)  # three deltas streamed (one flush at 60 ms), then the crash
+    first = ScriptedAdapter([answer("The ", "renewal ", "is ", "March")], sleep=gate.sleep)
+    await crash(start(make_loop(first, clock=gate.clock), scope, run_id), gate.parked)
+    streamed = [e for e in await store.events_after(run_id, 0) if isinstance(e, MessageDelta)]
+    assert streamed
+
+    await resume(make_loop(ScriptedAdapter([answer(ANSWER)])), store, scope, run_id)
+
+    events = await store.events_after(run_id, 0)
+    discarded = [e for e in events if isinstance(e, StepDiscarded)]
+    assert [(e.step_id, e.reason) for e in discarded] == [(streamed[0].step_id, "interrupted")]
+    assert len([e for e in events if isinstance(e, MessageCompleted)]) == 1
+    assert await answers(run_id) == [ANSWER]
+
+
+async def test_resume_with_one_of_two_tool_calls_answered_runs_only_the_other(
+    store: RunStore,
+    scope: Scope,
+    new_run: NewRun,
+    make_loop: MakeLoop,
+    registry: ToolRegistry,
+    answers: Answers,
+) -> None:
+    notes = NotesTool(park_on="b")
+    registry.register(notes.definition())
+    run_id = await new_run()
+    task = start(make_loop(ScriptedAdapter([calls("a", "b")])), scope, run_id)
+    await crash(task, notes.parked)
+
+    notes.park_on = None
+    resumed = ScriptedAdapter([answer(ANSWER)])
+    await resume(make_loop(resumed), store, scope, run_id)
+
+    assert notes.seen == ["a", "b", "b"]
+    tail = resumed.requests[0].messages[-3:]
+    assert [(m.role, m.tool_call_id) for m in tail] == [
+        ("assistant", None),
+        ("tool", "a"),
+        ("tool", "b"),
+    ]
+    assert await answers(run_id) == [ANSWER]
+
+
+async def test_a_run_that_crashed_while_running_before_any_checkpoint_resumes(
+    store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
+) -> None:
+    run_id = await new_run()
+    await store.transition(run_id, RunState.RUNNING)
+
+    await make_loop(ScriptedAdapter([answer("I don't know.")])).execute(
+        scope[0], run_id, resume=None, cancel=asyncio.Event()
+    )
+
+    assert await store.get_state(run_id) is RunState.COMPLETED_WITH_WARNINGS
+    assert await answers(run_id) == ["I don't know."]
+
+
+async def never(seconds: float) -> None:
+    del seconds
+    await asyncio.Event().wait()
+
+
+async def test_cancel_mid_stream_ends_the_run_cancelled(
+    db: async_sessionmaker[AsyncSession],
+    bus: EventBus,
+    store_for: Callable[[uuid.UUID], RunStore],
+    scope: Scope,
+    new_run: NewRun,
+    make_loop: MakeLoop,
+    answers: Answers,
+) -> None:
+    run_id = await new_run()
+    gate = Gate(park_at=3)
+    adapter = ScriptedAdapter([answer("The ", "renewal ", "is ", "March")], sleep=gate.sleep)
+    loop = make_loop(adapter, clock=gate.clock)
+    supervisor = RunSupervisor(store_for, loop, factory=db, owner_id="test", sleep=never)
+    queue = bus.subscribe(run_id)
+    try:
+        await supervisor.submit(scope[0], run_id)
+        await wait_for(gate.parked)
+        assert await supervisor.cancel(scope[0], run_id)
+        gate.release.set()
+        async with asyncio.timeout(WAIT):
+            while not isinstance(event := await queue.get(), RunCompleted):
+                assert event is not None
+    finally:
+        await supervisor.shutdown()
+
+    assert event.outcome == "cancelled"
+    assert await answers(run_id) == []
