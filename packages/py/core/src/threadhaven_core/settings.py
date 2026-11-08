@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     heartbeat_seconds: int = 5  # the supervisor extends each lease this often
     # LangGraph's checkpointer file (ADR-0005); None means data_dir / "graph.sqlite".
     graph_db_path: Path | None = None
+    trace_backends: tuple[Literal["langfuse"], ...] = ()
+    langfuse_public_key_ref: str | None = None  # "service/username" in the Keychain
+    langfuse_secret_key_ref: str | None = None
+    langfuse_base_url: str = "https://cloud.langfuse.com"
 
     def graph_db(self) -> Path:
         """The file LangGraph's checkpointer uses, apart from the app database (ADR-0005)."""

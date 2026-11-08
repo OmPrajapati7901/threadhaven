@@ -217,6 +217,10 @@ class RunStore:
         async with scoped_session(self._factory, self._workspace_id) as session:
             return (await self._require_run(session, run_id)).state
 
+    async def conversation_id(self, run_id: uuid.UUID) -> uuid.UUID:
+        async with scoped_session(self._factory, self._workspace_id) as session:
+            return (await self._require_run(session, run_id)).conversation_id
+
     async def _create_run(
         self, session: AsyncSession, conversation_id: uuid.UUID, budget: dict[str, Any]
     ) -> tuple[uuid.UUID, RunEvent]:

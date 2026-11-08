@@ -18,6 +18,7 @@ from threadhaven_api.openapi import custom_openapi
 from threadhaven_api.origin import OriginGuardMiddleware
 from threadhaven_api.runs.routes import router as runs_router
 from threadhaven_api.runs.stream import router as stream_router
+from threadhaven_api.tracing import build_tracing
 from threadhaven_api.wiring import build_chat_model
 from threadhaven_contracts import HealthResponse
 from threadhaven_core.loop.checkpoints import open_checkpointer
@@ -90,6 +91,8 @@ async def start_runtime(
     except ValueError as error:
         log.warning("model.not_configured", reason=str(error))
         return None
+    tracing = build_tracing(settings)
+    cleanup.push_async_callback(asyncio.to_thread, tracing.flush)
     # Opened only for a configured model, before the supervisor starts, so the exit stack
     # closes it after the supervisor's shutdown.
     checkpointer = await cleanup.enter_async_context(open_checkpointer(settings.graph_db()))
@@ -102,6 +105,7 @@ async def start_runtime(
         registry=await build_registry(settings, index),
         owner_id=f"api-{uuid.uuid4()}",
         checkpointer=checkpointer,
+        callbacks=tracing.callbacks,
     )
     app.state.executor = runtime.loop
     return runtime.supervisor
