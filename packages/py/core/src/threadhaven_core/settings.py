@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     kb_dir: Path = Path(".data/kb")
     log_level: str = "INFO"
     otlp_endpoint: str | None = None
-    model_provider: Literal["openai_compat", "fake"] = "openai_compat"
+    model_provider: Literal["openai_compat", "anthropic", "fake"] = "openai_compat"
     model_base_url: str = "http://localhost:11434/v1"  # Ollama; OmniRoute: :20128/v1
     model_name: str = ""  # must be pinned, never "auto"
     model_data_boundary: Literal["local", "plan", "free-tier", "paid-api"] = "local"

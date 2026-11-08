@@ -8,12 +8,14 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from langchain_core.language_models import BaseChatModel
+
 from threadhaven_contracts.budget import ConnectionLabel
 from threadhaven_contracts.events import FileCitation
 from threadhaven_contracts.model_io import ChatMessage, ToolCall, ToolSchema
 from threadhaven_contracts.tools import ToolResult
 from threadhaven_core.budget.guard import BudgetGuard
-from threadhaven_core.interfaces.model import ModelAdapter
+from threadhaven_core.interfaces.model import ClassifyError
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.tools.registry import ToolRegistry
 
@@ -25,7 +27,8 @@ class RunContext:
     connection_label: ConnectionLabel
     store: RunStore
     cancel: asyncio.Event
-    adapter: ModelAdapter
+    chat_model: BaseChatModel
+    classify_error: ClassifyError
     registry: ToolRegistry
     model: str
     tools: list[ToolSchema]

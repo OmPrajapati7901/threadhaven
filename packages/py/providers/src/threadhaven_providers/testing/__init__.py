@@ -1,9 +1,9 @@
-"""Reusable test helpers for model adapters: the shared stream-rule contract suite."""
+"""Reusable test helpers for chat models: the shared behavioural contract suite."""
 
-from threadhaven_providers.testing.contract import (
-    AdapterFactory,
+from threadhaven_providers.testing.chat_contract import (
+    ChatModelFactory,
     Scenario,
-    assert_adapter_contract,
+    assert_chat_model_contract,
 )
 
-__all__ = ["AdapterFactory", "Scenario", "assert_adapter_contract"]
+__all__ = ["ChatModelFactory", "Scenario", "assert_chat_model_contract"]

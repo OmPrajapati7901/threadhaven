@@ -30,10 +30,11 @@ from threadhaven_core.runtime import assemble
 from threadhaven_core.settings import Settings
 from threadhaven_core.tools.registry import ToolRegistry
 from threadhaven_db.engine import create_engine, database_url
-from threadhaven_db.models import Conversation, Message, User, Workspace
+from threadhaven_db.models import Conversation, Message, UsageRecord, User, Workspace
 from threadhaven_db.repositories.messages import MessageRepo
 from threadhaven_db.scoping import scoped_session
-from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_providers.errors import classify_error
+from threadhaven_providers.scripted_chat import ScriptedChatModel
 from threadhaven_tools.workspace import READ_FILE
 
 DB_PACKAGE = Path(__file__).resolve().parents[2] / "db"
@@ -66,9 +67,10 @@ class World:
     async def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
 
-    def loop(self, adapter: ScriptedAdapter, **config: Any) -> AgentLoop:  # noqa: ANN401 (heterogeneous LoopConfig keyword forwarding)
+    def loop(self, adapter: ScriptedChatModel, **config: Any) -> AgentLoop:  # noqa: ANN401 (heterogeneous LoopConfig keyword forwarding)
         return AgentLoop(
-            adapter=adapter,
+            chat_model=adapter,
+            classify_error=classify_error,
             registry=self.registry,
             store_for=lambda _: self.store(),
             config=LoopConfig(model="m", tool_names=("workspace.read_file",), **config),
@@ -112,7 +114,7 @@ async def execute(
 async def test_a_non_retryable_provider_error_fails_the_run_without_retrying(world: World) -> None:
     run_id = await world.new_run()
     denied: ModelEvent = ProviderError(kind="auth", retryable=False, message="bad key")
-    adapter = ScriptedAdapter([[denied], ANSWER])
+    adapter = ScriptedChatModel(turns=[[denied], ANSWER])
     await execute(world, world.loop(adapter), run_id)
 
     events = await world.store().events_after(run_id, 0)
@@ -122,17 +124,17 @@ async def test_a_non_retryable_provider_error_fails_the_run_without_retrying(wor
     ]
     assert len([e for e in events if isinstance(e, StepDiscarded)]) == 1
     assert world.slept == []
-    assert len(adapter.requests) == 1
+    assert len(adapter.calls) == 1
     assert await world.store().get_state(run_id) is RunState.FAILED
 
 
 async def test_retries_stop_after_provider_retries_and_fail_the_run(world: World) -> None:
     run_id = await world.new_run()
     busy: ModelEvent = ProviderError(kind="server", retryable=True, message="busy")
-    adapter = ScriptedAdapter([[busy], [busy], [busy], ANSWER])
+    adapter = ScriptedChatModel(turns=[[busy], [busy], [busy], ANSWER])
     await execute(world, world.loop(adapter, provider_retries=2), run_id)
 
-    assert len(adapter.requests) == 3
+    assert len(adapter.calls) == 3
     assert [int(seconds) for seconds in world.slept] == [1, 2]  # jitter adds under 50 %
     assert await world.store().get_state(run_id) is RunState.FAILED
 
@@ -145,10 +147,10 @@ async def test_a_run_that_is_not_queued_or_running_is_left_alone(
     await world.store().transition(run_id, RunState.RUNNING)
     await world.store().transition(run_id, state)
     before = await world.store().events_after(run_id, 0)
-    adapter = ScriptedAdapter([ANSWER])
+    adapter = ScriptedChatModel(turns=[ANSWER])
     await execute(world, world.loop(adapter), run_id)
 
-    assert adapter.requests == []
+    assert adapter.calls == []
     assert await world.store().events_after(run_id, 0) == before
 
 
@@ -156,10 +158,10 @@ async def test_a_cancel_set_before_the_first_step_calls_nothing(world: World) ->
     run_id = await world.new_run()
     cancel = asyncio.Event()
     cancel.set()
-    adapter = ScriptedAdapter([ANSWER])
+    adapter = ScriptedChatModel(turns=[ANSWER])
     await execute(world, world.loop(adapter), run_id, cancel=cancel)
 
-    assert adapter.requests == []
+    assert adapter.calls == []
     assert await world.store().get_state(run_id) is RunState.RUNNING  # the supervisor settles it
 
 
@@ -168,12 +170,12 @@ async def test_an_invalid_history_fails_the_run_as_an_internal_error(world: Worl
     orphan = ChatMessage(role="tool", content="r", tool_call_id="zzz")
     messages = [ChatMessage(role="system"), orphan, ChatMessage(role="user", content="q")]
     resume = Checkpoint(1, {"messages": [m.model_dump(mode="json") for m in messages]})
-    adapter = ScriptedAdapter([ANSWER])
+    adapter = ScriptedChatModel(turns=[ANSWER])
     await execute(world, world.loop(adapter), run_id, resume=resume)
 
     events = await world.store().events_after(run_id, 0)
     assert [e.category for e in events if isinstance(e, ErrorEvent)] == ["internal"]
-    assert adapter.requests == []
+    assert adapter.calls == []
     assert await world.store().get_state(run_id) is RunState.FAILED
 
 
@@ -229,17 +231,20 @@ async def test_complete_run_saves_an_untrusted_answer_and_publishes_after_commit
 
 async def test_assemble_passes_tool_names_to_the_loop(world: World) -> None:
     run_id = await world.new_run()
-    adapter = ScriptedAdapter([ANSWER])
+    adapter = ScriptedChatModel(turns=[ANSWER])
     runtime = assemble(
         Settings(data_dir=world.tmp_path, kb_dir=world.tmp_path, model_name="pinned"),
         session_factory=world.factory,
         bus=world.bus,
-        adapter=adapter,
+        chat_model=adapter,
+        classify_error=classify_error,
         registry=world.registry,
         owner_id="worker",
         tool_names=("workspace.read_file",),
     )
     await execute(world, runtime.loop, run_id)
 
-    assert [tool.name for tool in adapter.requests[0].tools] == ["workspace.read_file"]
-    assert adapter.requests[0].model == "pinned"
+    assert [tool["function"]["name"] for tool in adapter.bound_tools] == ["workspace.read_file"]
+    async with scoped_session(world.factory, world.workspace_id) as session:
+        names = (await session.scalars(select(UsageRecord.model_name))).all()
+    assert list(names) == ["pinned"]

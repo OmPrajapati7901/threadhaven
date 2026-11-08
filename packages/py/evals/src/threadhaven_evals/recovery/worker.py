@@ -1,7 +1,7 @@
 """The recovery worker: `python -m threadhaven_evals.recovery.worker --script PATH`.
 
 It reads Settings from THREADHAVEN_* (the harness sets data_dir and short leases), builds its
-runtime with `assemble()` exactly as the API does, with RecoveryAdapter and a registry holding
+runtime with `assemble()` exactly as the API does, with RecoveryChatModel and a registry holding
 only `fake.effect`, and calls `supervisor.recover()` on start. It then sweeps until every run in
 the database is terminal: each sweep calls `recover()` again (a killed worker's leases expire
 `lease_seconds` after the kill, usually after this worker started) and submits queued runs, the
@@ -33,8 +33,9 @@ from threadhaven_core.tools.registry import ToolRegistry
 from threadhaven_db.engine import create_engine, database_url
 from threadhaven_db.models import Run
 from threadhaven_db.scoping import ALLOW_UNSCOPED_OPTION
-from threadhaven_evals.recovery.adapter import RecoveryAdapter
+from threadhaven_evals.recovery.adapter import RecoveryChatModel
 from threadhaven_evals.recovery.effect_tool import NAME, make_effect_tool
+from threadhaven_providers.errors import classify_error
 
 EFFECTS_LOG: Final = "effects.log"  # inside settings.data_dir
 READY: Final = "ready"
@@ -95,7 +96,8 @@ async def serve(
             settings,
             session_factory=factory,
             bus=EventBus(),
-            adapter=RecoveryAdapter.from_json(script, delay_s=delay_s, sleep=sleep),
+            chat_model=RecoveryChatModel.from_json(script, delay_s=delay_s, sleep=sleep),
+            classify_error=classify_error,
             registry=registry,
             owner_id=f"recovery-{os.getpid()}-{uuid.uuid4()}",
             tool_names=(NAME,),

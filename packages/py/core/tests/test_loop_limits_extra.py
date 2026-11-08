@@ -35,7 +35,8 @@ from threadhaven_db.engine import create_engine, database_url
 from threadhaven_db.models import Conversation, Message, User, Workspace
 from threadhaven_db.repositories.messages import MessageRepo, message_text
 from threadhaven_db.scoping import scoped_session
-from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_providers.errors import classify_error
+from threadhaven_providers.scripted_chat import ScriptedChatModel
 from threadhaven_tools.workspace import READ_FILE
 
 DB_PACKAGE = Path(__file__).resolve().parents[2] / "db"
@@ -83,12 +84,13 @@ class Env:
     def store(self) -> RunStore:
         return RunStore(self.factory, self.workspace_id, self.bus)
 
-    async def run(self, adapter: ScriptedAdapter, sleep: Sleep, **config: Any) -> uuid.UUID:  # noqa: ANN401 (heterogeneous LoopConfig keyword forwarding)
+    async def run(self, adapter: ScriptedChatModel, sleep: Sleep, **config: Any) -> uuid.UUID:  # noqa: ANN401 (heterogeneous LoopConfig keyword forwarding)
         async with scoped_session(self.factory, self.workspace_id, write=True) as session:
             await MessageRepo(session).append(self.conversation_id, "user", "Question?")
         run_id = await self.store().create_run(self.conversation_id, {})
         loop = AgentLoop(
-            adapter=adapter,
+            chat_model=adapter,
+            classify_error=classify_error,
             registry=self.registry,
             store_for=lambda _: self.store(),
             config=LoopConfig(model="m", tool_names=("workspace.read_file",), **config),
@@ -129,11 +131,11 @@ async def env(tmp_path: Path) -> AsyncIterator[Env]:
 
 
 async def test_a_registered_tool_the_run_did_not_offer_is_answered_as_unknown(env: Env) -> None:
-    adapter = ScriptedAdapter([calls("notes.hidden"), ANSWER])
+    adapter = ScriptedChatModel(turns=[calls("notes.hidden"), ANSWER])
     run_id = await env.run(adapter, no_sleep)
 
     assert env.handled == []
-    assert adapter.requests[1].messages[-1].content == "unknown tool: notes.hidden"
+    assert adapter.calls[1][-1].text == "unknown tool: notes.hidden"
     events = await env.store().events_after(run_id, 0)
     assert [e.ok for e in events if isinstance(e, ToolCompleted)] == [False]
     assert [e for e in events if isinstance(e, ErrorEvent)] == []  # never reached policy
@@ -143,7 +145,7 @@ async def test_a_registered_tool_the_run_did_not_offer_is_answered_as_unknown(en
 async def test_max_steps_names_the_limit_and_never_saves_an_empty_answer(
     env: Env, text: str, saved: str
 ) -> None:
-    adapter = ScriptedAdapter([calls("workspace.read_file", text=text), ANSWER])
+    adapter = ScriptedChatModel(turns=[calls("workspace.read_file", text=text), ANSWER])
     run_id = await env.run(adapter, no_sleep, max_steps=1)
 
     events = await env.store().events_after(run_id, 0)
@@ -159,10 +161,10 @@ async def test_a_cancel_during_the_retry_backoff_ends_the_wait_and_the_run(env: 
         await asyncio.Event().wait()  # a delay that would never end on its own
 
     busy: ModelEvent = ProviderError(kind="server", retryable=True, message="busy")
-    adapter = ScriptedAdapter([[busy], ANSWER])
+    adapter = ScriptedChatModel(turns=[[busy], ANSWER])
     async with asyncio.timeout(5):
         run_id = await env.run(adapter, sleep_until_cancelled)
 
-    assert len(adapter.requests) == 1
+    assert len(adapter.calls) == 1
     assert await env.answers(run_id) == []
     assert await env.store().get_state(run_id) is RunState.RUNNING  # the supervisor settles it
