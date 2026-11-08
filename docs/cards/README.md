@@ -49,6 +49,23 @@ P0-18 → P0-20.
 **By role:** Architect (Claude Code) 6 cards, Implementer (Codex) 14, Junior (OpenCode free model)
 4. Junior cards are the pilot for picking a free model: start with P0-08 and P0-10.
 
+## P1 migration cards (ADR-0005)
+
+Move the runtime onto LangGraph, LangChain chat models and LangSmith/Langfuse tracing before M1
+(owner decision, 2026-11-07). The Architect replaces the locked tests each card names, in a commit
+of its own before hand-off; every old assertion keeps a counterpart. Next branch:
+`card/P1-01-chat-models`.
+
+| Order | ID | Card | Tier | Role | Depends on | Estimate (h) | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | [P1-00](P1-00.md) | Record the LangGraph and LangChain decision | S | Architect | P0 | 3–4 | In review |
+| 2 | [P1-01](P1-01.md) | LangChain chat-model layer in providers | M | Implementer | P1-00 | 8–10 | Draft |
+| 3 | [P1-02](P1-02.md) | Agent loop on LangGraph and LangChain chat models | L | Architect | P1-01 | 12–16 | Draft |
+| 4 | [P1-03](P1-03.md) | LangGraph's checkpointer owns resume | L | Architect | P1-02 | 10–14 | Draft |
+| 5 | [P1-04](P1-04.md) | Tracing to LangSmith and Langfuse | M | Implementer | P1-02 | 4–6 | Draft |
+
+**Total:** 37–50 hours. P1-04 can run in parallel with P1-03. M1 starts after P1-03.
+
 ## Tooling cards
 
 Cards that change how the coding agents are configured, not the product. Not counted in the P0
