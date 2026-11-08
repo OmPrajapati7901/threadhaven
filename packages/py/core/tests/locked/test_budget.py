@@ -1,5 +1,6 @@
 """Locked tests for P0-21: run budgets enforced by the agent loop and the usage ledger.
-Scripted adapter, the shared locked fixtures (conftest.py), a fake clock; no real waiting."""
+Scripted chat model (P1-02, ADR-0005), the shared locked fixtures (conftest.py), a fake clock;
+no real waiting."""
 
 import asyncio
 import uuid
@@ -32,7 +33,7 @@ from threadhaven_core.runs.store import RunStore
 from threadhaven_db.models import UsageRecord
 from threadhaven_db.repositories.messages import MessageRepo
 from threadhaven_db.scoping import scoped_session
-from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_providers.scripted_chat import ScriptedChatModel
 
 type Scope = tuple[uuid.UUID, uuid.UUID]
 type Answers = Callable[[uuid.UUID], Awaitable[list[str]]]
@@ -89,9 +90,9 @@ def usage_rows(
 
 
 async def execute(
-    make_loop: MakeLoop, scope: Scope, run_id: uuid.UUID, adapter: ScriptedAdapter
+    make_loop: MakeLoop, scope: Scope, run_id: uuid.UUID, model: ScriptedChatModel
 ) -> None:
-    loop = make_loop(adapter, config=CONFIG)
+    loop = make_loop(model, config=CONFIG)
     await loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
 
 
@@ -113,10 +114,10 @@ async def test_the_token_budget_stops_the_run_before_the_call_that_would_pass_it
     answers: Answers,
 ) -> None:
     run_id = await budget_run({"max_total_tokens": 2_000})
-    adapter = ScriptedAdapter([SEARCH, READ, NEVER])
-    await execute(make_loop, scope, run_id, adapter)
+    model = ScriptedChatModel(turns=[SEARCH, READ, NEVER])
+    await execute(make_loop, scope, run_id, model)
 
-    assert len(adapter.requests) == 2
+    assert len(model.calls) == 2
     assert await store.get_state(run_id) is RunState.FAILED
     events = await store.events_after(run_id, 0)
     assert "tokens" in budget_error(events).message
@@ -137,7 +138,7 @@ async def test_every_model_call_writes_one_usage_record_and_one_usage_event(
     usage_rows: Callable[[uuid.UUID], Awaitable[list[UsageRecord]]],
 ) -> None:
     run_id = await budget_run({"max_total_tokens": 2_000})
-    await execute(make_loop, scope, run_id, ScriptedAdapter([SEARCH, READ, NEVER]))
+    await execute(make_loop, scope, run_id, ScriptedChatModel(turns=[SEARCH, READ, NEVER]))
 
     rows = await usage_rows(run_id)
     assert len(rows) == 2
@@ -168,10 +169,10 @@ async def test_max_steps_stops_the_run_before_the_second_call(
     usage_rows: Callable[[uuid.UUID], Awaitable[list[UsageRecord]]],
 ) -> None:
     run_id = await budget_run({"max_steps": 1})
-    adapter = ScriptedAdapter([SEARCH, NEVER])
-    await execute(make_loop, scope, run_id, adapter)
+    model = ScriptedChatModel(turns=[SEARCH, NEVER])
+    await execute(make_loop, scope, run_id, model)
 
-    assert len(adapter.requests) == 1
+    assert len(model.calls) == 1
     assert await store.get_state(run_id) is RunState.FAILED
     events = await store.events_after(run_id, 0)
     assert "steps" in budget_error(events).message
@@ -188,10 +189,10 @@ async def test_a_prompt_larger_than_the_budget_stops_the_run_before_any_call(
     usage_rows: Callable[[uuid.UUID], Awaitable[list[UsageRecord]]],
 ) -> None:
     run_id = await budget_run({"max_total_tokens": 2_000}, "x" * 8_000)  # >= 2001 tokens alone
-    adapter = ScriptedAdapter([NEVER])
-    await execute(make_loop, scope, run_id, adapter)
+    model = ScriptedChatModel(turns=[NEVER])
+    await execute(make_loop, scope, run_id, model)
 
-    assert adapter.requests == []
+    assert model.calls == []
     assert await store.get_state(run_id) is RunState.FAILED
     events = await store.events_after(run_id, 0)
     assert "tokens" in budget_error(events).message
@@ -223,9 +224,9 @@ async def test_usage_recorded_before_a_restart_counts_against_the_budget(
     (row,) = await usage_rows(run_id)
     assert (row.step_id, row.served_model, row.latency_ms) == (None, None, 7)
 
-    adapter = ScriptedAdapter([NEVER])
-    await execute(make_loop, scope, run_id, adapter)  # a fresh guard, seeded from the ledger
+    model = ScriptedChatModel(turns=[NEVER])
+    await execute(make_loop, scope, run_id, model)  # a fresh guard, seeded from the ledger
 
-    assert adapter.requests == []
+    assert model.calls == []
     assert await store.get_state(run_id) is RunState.FAILED
     assert "tokens" in budget_error(await store.events_after(run_id, 0)).message

@@ -1,19 +1,21 @@
 """Shared fixtures for the P0-18 locked tests: a migrated database with one workspace and one
-conversation, a folder of notes, and a registry with the P0 tools over that folder."""
+conversation, a folder of notes, and a registry with the P0 tools over that folder. P1-02
+(ADR-0005): make_loop takes a LangChain chat model and the providers' classify_error."""
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models import BaseChatModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.events import RunEvent
-from threadhaven_core.interfaces.model import ModelAdapter
 from threadhaven_core.loop.agent import AgentLoop, LoopConfig
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
@@ -22,6 +24,7 @@ from threadhaven_db.engine import create_engine, database_url
 from threadhaven_db.models import Conversation, Message, User, Workspace
 from threadhaven_db.repositories.messages import MessageRepo, message_text
 from threadhaven_db.scoping import scoped_session
+from threadhaven_providers.errors import classify_error
 from threadhaven_tools.kb_search import KeywordIndex, make_kb_search
 from threadhaven_tools.workspace import READ_FILE
 
@@ -128,19 +131,22 @@ def make_loop(
     registry: ToolRegistry, store_for: Callable[[uuid.UUID], RunStore], notes_dir: Path
 ) -> MakeLoop:
     def build(
-        adapter: ModelAdapter,
+        chat_model: BaseChatModel,
         *,
         config: LoopConfig | None = None,
         offer: tuple[str, ...] = (),
+        callbacks: Sequence[BaseCallbackHandler] = (),
         clock: Callable[[], float] = lambda: 0.0,
         sleep: Callable[[float], Awaitable[None]] = no_sleep,
     ) -> AgentLoop:
         return AgentLoop(
-            adapter=adapter,
+            chat_model=chat_model,
+            classify_error=classify_error,
             registry=registry,
             store_for=store_for,
             config=config or LoopConfig(model=MODEL, tool_names=TOOL_NAMES + offer),
             workspace_dir=notes_dir,
+            callbacks=callbacks,
             clock=clock,
             sleep=sleep,
         )
