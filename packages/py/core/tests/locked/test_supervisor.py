@@ -1,4 +1,5 @@
-"""Locked tests for P0-13: the run supervisor. Fake clock and sleep; no real waiting."""
+"""Locked tests for P0-13: the run supervisor. Fake clock and sleep; no real waiting.
+P1-03: the executor resumes from its own checkpointer, so execute takes no checkpoint."""
 
 import asyncio
 import uuid
@@ -17,7 +18,7 @@ from structlog.testing import LogCapture
 from threadhaven_contracts.events import RunCompleted
 from threadhaven_contracts.runs import RunState, StepState
 from threadhaven_core.runs.bus import EventBus
-from threadhaven_core.runs.store import Checkpoint, RunStore
+from threadhaven_core.runs.store import RunStore
 from threadhaven_core.runs.supervisor import LeaseUnavailable, RunSupervisor
 from threadhaven_db.engine import create_engine, database_url
 from threadhaven_db.models import Conversation, Run, User, Workspace
@@ -30,7 +31,6 @@ HEARTBEAT = 5
 WAIT = 2  # seconds: the upper bound of a handshake, never a sleep
 
 type Behaviour = Callable[[RunStore, uuid.UUID, asyncio.Event], Awaitable[None]]
-type Resume = Checkpoint | None
 type Lease = tuple[str | None, datetime | None, int]
 
 
@@ -64,14 +64,14 @@ class FakeTime:
 
 class FakeExecutor:
     def __init__(self, store_for: Callable[[uuid.UUID], RunStore], behaviour: Behaviour) -> None:
-        self.calls: dict[uuid.UUID, tuple[uuid.UUID, Resume]] = {}
+        self.calls: dict[uuid.UUID, uuid.UUID] = {}  # run id -> workspace id
         self.interrupted = asyncio.Event()  # set when the supervisor cancels the task
         self._store_for, self._behaviour, self._called = store_for, behaviour, asyncio.Event()
 
     async def execute(
-        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, resume: Resume, cancel: asyncio.Event
+        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, cancel: asyncio.Event
     ) -> None:
-        self.calls[run_id] = (workspace_id, resume)
+        self.calls[run_id] = workspace_id
         self._called.set()
         try:
             await self._behaviour(self._store_for(workspace_id), run_id, cancel)
@@ -225,7 +225,7 @@ async def test_a_log_line_inside_the_executor_carries_run_id_and_attempt(world: 
     assert world.run_ids_logged("run.lease_acquired") == [str(run_id)]
 
 
-async def test_recover_resumes_expired_runs_from_their_last_checkpoint(world: World) -> None:
+async def test_recover_resumes_expired_runs(world: World) -> None:
     with_checkpoint = await world.crashed_run(0)
     step_id, _ = await world.store(0).start_step(with_checkpoint, "model")
     await world.store(0).finish_step(step_id, StepState.SUCCEEDED, {"messages": 2})
@@ -239,8 +239,8 @@ async def test_recover_resumes_expired_runs_from_their_last_checkpoint(world: Wo
 
     assert sorted(resumed) == sorted([with_checkpoint, without_checkpoint])
     assert executor.calls == {
-        with_checkpoint: (world.workspaces[0], Checkpoint(step_idx=1, data={"messages": 2})),
-        without_checkpoint: (world.workspaces[1], None),
+        with_checkpoint: world.workspaces[0],
+        without_checkpoint: world.workspaces[1],
     }
     assert await world.lease(with_checkpoint) == ("a", START + LEASE, 2)
     assert await world.lease(without_checkpoint, 1) == ("a", START + LEASE, 2)

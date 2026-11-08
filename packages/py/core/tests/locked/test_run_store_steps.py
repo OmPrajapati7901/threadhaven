@@ -1,4 +1,5 @@
-"""Locked tests for P0-12: run store steps, checkpoints, discarded steps and step-id validation."""
+"""Locked tests for P0-12: run store steps, checkpoints, discarded steps and step-id validation.
+P1-03: last_checkpoint and its decoder are gone; a step's checkpoint is v 2 metadata."""
 
 import uuid
 from collections.abc import AsyncIterator
@@ -17,11 +18,7 @@ from threadhaven_contracts.events import (
 )
 from threadhaven_contracts.runs import StepState
 from threadhaven_core.runs.bus import EventBus
-from threadhaven_core.runs.store import (
-    CHECKPOINT_VERSION,
-    RunStore,
-    UnsupportedCheckpoint,
-)
+from threadhaven_core.runs.store import CHECKPOINT_VERSION, RunStore
 from threadhaven_db.engine import create_engine, database_url
 from threadhaven_db.models import Conversation, Step, User, Workspace
 from threadhaven_db.scoping import scoped_session
@@ -99,10 +96,9 @@ def seqs(events: list[RunEvent]) -> list[int]:
     return [event.seq for event in events]
 
 
-async def test_last_checkpoint_returns_the_highest_succeeded_step_and_ignores_the_rest(
-    store: RunStore, run_id: uuid.UUID
+async def test_steps_count_from_1_and_each_finished_step_keeps_its_own_checkpoint(
+    factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
 ) -> None:
-    assert await store.last_checkpoint(run_id) is None
     first, first_idx = await store.start_step(run_id, "model")
     await store.finish_step(first, StepState.SUCCEEDED, {"n": 1})
     second, _ = await store.start_step(run_id, "tool")
@@ -113,12 +109,13 @@ async def test_last_checkpoint_returns_the_highest_succeeded_step_and_ignores_th
     await store.finish_step(interrupted, StepState.INTERRUPTED, {"n": 4})
     await store.start_step(run_id, "model")  # still running
 
-    checkpoint = await store.last_checkpoint(run_id)
+    async with scoped_session(factory, seeded.workspace_a) as session:
+        statement = select(Step).where(Step.run_id == run_id).order_by(Step.idx)
+        steps = list((await session.execute(statement)).scalars())
 
     assert first_idx == 1
-    assert checkpoint is not None
-    assert checkpoint.step_idx == 2
-    assert checkpoint.data == {"n": 2}
+    assert [step.idx for step in steps] == [1, 2, 3, 4, 5]
+    assert [(step.checkpoint or {}).get("n") for step in steps] == [1, 2, 3, 4, None]
 
 
 async def test_discard_step_marks_the_step_and_appends_step_discarded_with_its_id(
@@ -167,19 +164,6 @@ async def test_discard_unfinished_steps_returns_only_unfinished_steps_oldest_fir
     assert await store.discard_unfinished_steps(run_id) == []
 
 
-async def test_a_checkpoint_stored_with_v_2_raises_unsupported_checkpoint(
-    factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
-) -> None:
-    step_id, _ = await store.start_step(run_id, "model")
-    await store.finish_step(step_id, StepState.SUCCEEDED, {"n": 1})
-    async with scoped_session(factory, seeded.workspace_a, write=True) as session:
-        step = (await session.execute(select(Step).where(Step.id == step_id))).scalar_one()
-        step.checkpoint = {"v": 2, "n": 1}
-
-    with pytest.raises(UnsupportedCheckpoint):
-        await store.last_checkpoint(run_id)
-
-
 async def test_finish_step_stores_the_checkpoint_version(
     factory: async_sessionmaker[AsyncSession], store: RunStore, seeded: Seeded, run_id: uuid.UUID
 ) -> None:
@@ -189,6 +173,7 @@ async def test_finish_step_stores_the_checkpoint_version(
 
     async with scoped_session(factory, seeded.workspace_a) as session:
         step = (await session.execute(select(Step).where(Step.id == step_id))).scalar_one()
+    assert CHECKPOINT_VERSION == 2  # P1-03: steps no longer hold the transcript
     assert step.checkpoint == {"v": CHECKPOINT_VERSION, "n": 1}
 
 

@@ -1,17 +1,25 @@
 """Locked tests for P1-02 (ADR-0005): the model node's failure paths and usage. Key-like vendor
 text never reaches run_events or a log line; an exception classify_error does not know fails the
 run as internal; a cancel stops a stalled model within 1 s; the served model and cached tokens
-of a recorded ChatOpenAI stream reach the usage ledger (counterpart of P0-11's served model)."""
+of a recorded ChatOpenAI stream reach the usage ledger (counterpart of P0-11's served model).
+P1-03: an answer streamed as content blocks (Anthropic's shape) is saved as plain text."""
 
 import asyncio
 import json
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import structlog
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, UsageMetadata
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
+from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import LogCapture
@@ -46,7 +54,7 @@ KEYS = [
 
 
 async def execute(loop: AgentLoop, scope: Scope, run_id: uuid.UUID) -> None:
-    await loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
+    await loop.execute(scope[0], run_id, cancel=asyncio.Event())
 
 
 @pytest.mark.parametrize(("template", "key"), KEYS)
@@ -111,9 +119,7 @@ async def test_a_cancel_stops_a_stalled_model_within_one_second(
         turns=[[*turn, Finished(reason="stop")]], sleep=stall_on_the_second_event
     )
     cancel = asyncio.Event()
-    task = asyncio.create_task(
-        make_loop(model).execute(scope[0], run_id, resume=None, cancel=cancel)
-    )
+    task = asyncio.create_task(make_loop(model).execute(scope[0], run_id, cancel=cancel))
     async with asyncio.timeout(WAIT):
         await stalled.wait()
 
@@ -156,3 +162,55 @@ async def test_a_recorded_chat_openai_stream_fills_served_model_and_cached_token
         (row,) = (await session.execute(select(UsageRecord))).scalars().all()
     assert row.served_model == served
     assert (row.input_tokens, row.cached_tokens, row.output_tokens) == (19, 18, 139)
+
+
+class ContentBlocks(BaseChatModel):
+    """Streams its answer as text content blocks, the way ChatAnthropic does."""
+
+    @property
+    def _llm_type(self) -> str:
+        return "content-blocks"
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: object,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        return self.bind(tools=list(tools))
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> ChatResult:
+        raise NotImplementedError
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        for text in ("It renews ", "on 1 March."):
+            block = {"type": "text", "text": text, "index": 0}
+            yield ChatGenerationChunk(message=AIMessageChunk(content=[block]))
+        usage: UsageMetadata = {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7}
+        yield ChatGenerationChunk(message=AIMessageChunk(content=[], usage_metadata=usage))
+
+
+async def test_an_answer_streamed_as_content_blocks_is_saved_as_plain_text(
+    store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
+) -> None:
+    run_id = await new_run()
+
+    await execute(make_loop(ContentBlocks()), scope, run_id)
+
+    assert await answers(run_id) == ["It renews on 1 March."]
+    deltas = [e for e in await store.events_after(run_id, 0) if isinstance(e, MessageDelta)]
+    assert "".join(delta.text for delta in deltas) == "It renews on 1 March."
+    assert await store.get_state(run_id) is RunState.COMPLETED_WITH_WARNINGS

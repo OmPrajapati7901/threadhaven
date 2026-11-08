@@ -1,29 +1,29 @@
-"""Locked tests for P0-18: message history validation and the calls still waiting for a result."""
+"""Locked tests for P0-18: message history validation and the calls still waiting for a result.
+P1-03 (ADR-0005): the same rules on LangChain messages; an unanswered call is a ToolTask, and an
+invalid call (raw arguments) waits for its result like any other."""
 
 import pytest
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages.tool import invalid_tool_call, tool_call
 
-from threadhaven_contracts.model_io import ChatMessage, ToolCall
 from threadhaven_core.loop.history import InvalidHistory, unanswered_calls, validate_history
 
 
-def call(call_id: str) -> ToolCall:
-    return ToolCall(id=call_id, name="kb.search", arguments_json="{}")
+def system() -> AnyMessage:
+    return SystemMessage(content="Answer from the notes.")
 
 
-def system() -> ChatMessage:
-    return ChatMessage(role="system", content="Answer from the notes.")
+def user(text: str = "When does my lease renew?") -> AnyMessage:
+    return HumanMessage(content=text)
 
 
-def user(text: str = "When does my lease renew?") -> ChatMessage:
-    return ChatMessage(role="user", content=text)
+def assistant(*call_ids: str, text: str = "") -> AnyMessage:
+    calls = [tool_call(name="kb.search", args={}, id=i) for i in call_ids]
+    return AIMessage(content=text, tool_calls=calls)
 
 
-def assistant(*call_ids: str, text: str = "") -> ChatMessage:
-    return ChatMessage(role="assistant", content=text, tool_calls=[call(i) for i in call_ids])
-
-
-def tool(call_id: str) -> ChatMessage:
-    return ChatMessage(role="tool", content="result", tool_call_id=call_id)
+def tool(call_id: str) -> AnyMessage:
+    return ToolMessage(content="result", tool_call_id=call_id)
 
 
 def test_a_valid_history_passes() -> None:
@@ -68,12 +68,34 @@ def test_two_adjacent_assistant_messages_name_the_second_index() -> None:
 def test_unanswered_calls_returns_only_the_calls_without_results_in_call_order() -> None:
     messages = [system(), user(), assistant("a", "b", "c"), tool("b")]
 
-    assert [c.id for c in unanswered_calls(messages)] == ["a", "c"]
+    assert [c["id"] for c in unanswered_calls(messages)] == ["a", "c"]
 
 
 def test_unanswered_calls_looks_only_at_the_last_assistant_message() -> None:
     messages = [user(), assistant("a"), tool("a"), assistant("b")]
 
-    assert [c.id for c in unanswered_calls(messages)] == ["b"]
+    assert [c["id"] for c in unanswered_calls(messages)] == ["b"]
     assert unanswered_calls([*messages, tool("b")]) == []
     assert unanswered_calls([system(), user()]) == []
+
+
+def test_an_unanswered_call_carries_its_name_and_arguments_as_json_text() -> None:
+    calls = [tool_call(name="kb.search", args={"query": "lease"}, id="a")]
+    messages = [user(), AIMessage(content="", tool_calls=calls)]
+
+    assert unanswered_calls(messages) == [
+        {"id": "a", "name": "kb.search", "arguments_json": '{"query": "lease"}'}
+    ]
+
+
+def test_an_invalid_call_keeps_its_raw_arguments_and_comes_after_the_valid_ones() -> None:
+    raw = '{"query": "lea'
+    bad = invalid_tool_call(name="kb.search", args=raw, id="x", error=None)
+    good = tool_call(name="kb.search", args={}, id="y")
+    messages = [user(), AIMessage(content="", tool_calls=[good], invalid_tool_calls=[bad])]
+
+    assert unanswered_calls(messages) == [
+        {"id": "y", "name": "kb.search", "arguments_json": "{}"},
+        {"id": "x", "name": "kb.search", "arguments_json": raw},
+    ]
+    validate_history([*messages, tool("y"), tool("x")])  # an invalid call is answered by id too

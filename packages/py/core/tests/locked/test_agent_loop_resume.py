@@ -1,14 +1,18 @@
 """Locked tests for P0-18: the agent loop across crashes, resumes and cancels. A crash is the
 executor task cancelled at an await point; the resume is a new loop given the last checkpoint.
 P1-02 (ADR-0005): a scripted chat model replaces the adapter; a resumed loop gets a fresh model
-holding only the turns that remain, since a model node that re-runs plays the next turn."""
+holding only the turns that remain, since a model node that re-runs plays the next turn.
+P1-03: the resume is `execute` again on the same LangGraph checkpointer; tool calls run as
+parallel tasks, so a finished call's write is awaited before the crash."""
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, cast
 
 import pytest
 from langchain_core.messages import BaseMessage, ToolMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -121,12 +125,43 @@ def call_id(message: BaseMessage) -> str | None:
 
 
 def start(loop: AgentLoop, scope: Scope, run_id: uuid.UUID) -> asyncio.Task[None]:
-    return asyncio.create_task(loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event()))
+    return asyncio.create_task(loop.execute(scope[0], run_id, cancel=asyncio.Event()))
 
 
-async def resume(loop: AgentLoop, store: RunStore, scope: Scope, run_id: uuid.UUID) -> None:
-    checkpoint = await store.last_checkpoint(run_id)
-    await loop.execute(scope[0], run_id, resume=checkpoint, cancel=asyncio.Event())
+async def resume(loop: AgentLoop, scope: Scope, run_id: uuid.UUID) -> None:
+    await loop.execute(scope[0], run_id, cancel=asyncio.Event())
+
+
+def on_result_saved(
+    monkeypatch: pytest.MonkeyPatch, saver: BaseCheckpointSaver[Any], call_id: str
+) -> asyncio.Event:
+    """An event set once the checkpointer has stored the tool result of `call_id` (a pending
+    write of the running step), so a crash after it cannot lose that result."""
+    saved = asyncio.Event()
+    original = saver.aput_writes
+
+    async def aput_writes(
+        config: Any,  # noqa: ANN401 (RunnableConfig, passed through)
+        writes: Sequence[tuple[str, Any]],
+        task_id: str,
+        task_path: str = "",
+    ) -> None:
+        await original(config, writes, task_id, task_path)
+        for _, value in writes:
+            items = cast(list[object], value) if isinstance(value, list) else [value]
+            for item in items:
+                if isinstance(item, ToolMessage) and item.tool_call_id == call_id:
+                    saved.set()
+
+    monkeypatch.setattr(saver, "aput_writes", aput_writes)
+    return saved
+    values: list[Any] = [value for _, _, value in saved.pending_writes or []]
+    values.append(saved.checkpoint["channel_values"].get("messages", []))
+    for value in values:
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, ToolMessage) and item.tool_call_id == call_id:
+                return True
+    return False
 
 
 async def test_resume_from_a_checkpoint_does_not_repeat_finished_steps(
@@ -147,7 +182,7 @@ async def test_resume_from_a_checkpoint_does_not_repeat_finished_steps(
     await crash(start(make_loop(first, clock=gate.clock, offer=OFFER), scope, run_id), gate.parked)
 
     second = ScriptedChatModel(turns=[answer(ANSWER)])
-    await resume(make_loop(second, offer=OFFER), store, scope, run_id)
+    await resume(make_loop(second, offer=OFFER), scope, run_id)
 
     assert notes.seen == ["c1"]
     assert len(second.calls) == 1
@@ -166,7 +201,7 @@ async def test_resume_after_a_crash_while_streaming_discards_the_step_and_saves_
     streamed = [e for e in await store.events_after(run_id, 0) if isinstance(e, MessageDelta)]
     assert streamed
 
-    await resume(make_loop(ScriptedChatModel(turns=[answer(ANSWER)])), store, scope, run_id)
+    await resume(make_loop(ScriptedChatModel(turns=[answer(ANSWER)])), scope, run_id)
 
     events = await store.events_after(run_id, 0)
     discarded = [e for e in events if isinstance(e, StepDiscarded)]
@@ -182,19 +217,25 @@ async def test_resume_with_one_of_two_tool_calls_answered_runs_only_the_other(
     make_loop: MakeLoop,
     registry: ToolRegistry,
     answers: Answers,
+    checkpointer: BaseCheckpointSaver[Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     notes = NotesTool(park_on="b")
+    a_saved = on_result_saved(monkeypatch, checkpointer, "a")
     registry.register(notes.definition())
     run_id = await new_run()
     model = ScriptedChatModel(turns=[calls("a", "b")])
     task = start(make_loop(model, offer=OFFER), scope, run_id)
+    await wait_for(notes.parked)
+    await wait_for(a_saved)  # "a" runs in parallel with "b"; its result is stored
     await crash(task, notes.parked)
 
     notes.park_on = None
     resumed = ScriptedChatModel(turns=[answer(ANSWER)])
-    await resume(make_loop(resumed, offer=OFFER), store, scope, run_id)
+    await resume(make_loop(resumed, offer=OFFER), scope, run_id)
 
-    assert notes.seen == ["a", "b", "b"]
+    assert sorted(notes.seen) == ["a", "b", "b"]  # "a" once, "b" again after the crash
+    assert notes.seen[-1] == "b"
     tail = resumed.calls[0][-3:]
     assert [(m.type, call_id(m)) for m in tail] == [
         ("ai", None),
@@ -211,7 +252,7 @@ async def test_a_run_that_crashed_while_running_before_any_checkpoint_resumes(
     await store.transition(run_id, RunState.RUNNING)
 
     await make_loop(ScriptedChatModel(turns=[answer("I don't know.")])).execute(
-        scope[0], run_id, resume=None, cancel=asyncio.Event()
+        scope[0], run_id, cancel=asyncio.Event()
     )
 
     assert await store.get_state(run_id) is RunState.COMPLETED_WITH_WARNINGS

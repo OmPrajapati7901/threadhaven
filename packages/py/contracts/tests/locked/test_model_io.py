@@ -1,13 +1,12 @@
-"""Locked tests for P0-09: every ModelEvent variant round-trips through JSON."""
+"""Locked tests for P0-09: every ModelEvent variant round-trips through JSON. P1-03: ChatMessage
+and ModelRequest left contracts (core uses LangChain messages); ToolSchema still round-trips."""
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from threadhaven_contracts.model_io import (
-    ChatMessage,
     Finished,
     ModelEvent,
-    ModelRequest,
     ProviderError,
     TextDelta,
     ToolCall,
@@ -59,29 +58,13 @@ def test_model_event_rejects_an_unknown_type() -> None:
         EVENT_ADAPTER.validate_python({"type": "thinking", "text": "hmm"})
 
 
-def test_model_request_round_trips_through_json() -> None:
-    request = ModelRequest(
-        model="qwen3-coder",
-        messages=[
-            ChatMessage(role="system", content="Be brief."),
-            ChatMessage(role="user", content="Find the renewal date."),
-            ChatMessage(
-                role="assistant",
-                tool_calls=[ToolCall(id="call_1", name="kb.search", arguments_json="{}")],
-            ),
-            ChatMessage(role="tool", content="2026-11-01", tool_call_id="call_1"),
-        ],
-        tools=[
-            ToolSchema(
-                name="kb.search",
-                description="Search the knowledge base.",
-                parameters={"type": "object", "properties": {"query": {"type": "string"}}},
-            )
-        ],
+def test_tool_schema_round_trips_through_json() -> None:
+    schema = ToolSchema(
+        name="kb.search",
+        description="Search the knowledge base.",
+        parameters={"type": "object", "properties": {"query": {"type": "string"}}},
     )
 
-    restored = ModelRequest.model_validate_json(request.model_dump_json())
+    restored = ToolSchema.model_validate_json(schema.model_dump_json())
 
-    assert restored == request
-    assert restored.max_output_tokens == 2048
-    assert restored.temperature == 0.0
+    assert restored == schema
