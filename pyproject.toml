@@ -47,5 +47,8 @@ threadhaven-tools = { workspace = true }
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--import-mode=importlib", "--strict-markers"]
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith",
+]
 testpaths = ["apps/*/tests", "packages/py/*/tests", "scripts/tests"]
