@@ -9,8 +9,9 @@ import re
 from typing import Final
 
 MASK: Final = "***"
+# An sk- key needs 8 or more characters after the prefix, so "sk-learn" stays.
 _KEY_LIKE: Final = re.compile(
-    r"(?<![A-Za-z0-9])sk[-_][A-Za-z0-9_\-.]+"
+    r"(?<![A-Za-z0-9])sk[-_][A-Za-z0-9_\-.]{8,}"
     r"|(?<![A-Za-z0-9_])(?:"
     r"AKIA[A-Z0-9]{16}(?![A-Za-z0-9_])"
     r"|gh[pos]_[A-Za-z0-9]{36}(?![A-Za-z0-9_])"
@@ -19,7 +20,12 @@ _KEY_LIKE: Final = re.compile(
     r"|pk-lf-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![A-Za-z0-9_-])"
     r")"
 )
-_BEARER: Final = re.compile(r"(?i)\b(bearer\s+)(?=\S*[^A-Za-z\s])\S+")
+# A Bearer token holds a digit, or a symbol between letters or digits: "Bearer abc.def-1" is
+# masked, while prose such as "Bearer Bob." or "a bearer of good news" stays.
+_BEARER_CHAR: Final = r"[A-Za-z0-9._~+/=\-]"
+_BEARER: Final = re.compile(
+    rf"(?i)\b(bearer\s+)(?={_BEARER_CHAR}*(?:[0-9]|[._~+/\-][A-Za-z0-9])){_BEARER_CHAR}+"
+)
 
 
 def redact_keys(text: str) -> str:

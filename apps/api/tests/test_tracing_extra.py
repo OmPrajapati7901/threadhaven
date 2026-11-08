@@ -13,6 +13,12 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
+from langchain_core.runnables import RunnableLambda
+from langfuse import get_client
+from langfuse._client.span_exporter import LangfuseTransformingSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExportResult
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -28,6 +34,7 @@ from threadhaven_db.scoping import begin_write, scoped_session
 DB_PACKAGE = Path(__file__).resolve().parents[3] / "packages" / "py" / "db"
 PUBLIC_REF = "lf/public"
 SECRET_REF = "lf/secret"  # noqa: S105 (a Keychain ref)
+LEAKED = "sk-proj-AbCdEf1234567890"
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +95,7 @@ def test_callback_failure_is_chained_without_key_text(monkeypatch: pytest.Monkey
     error = RuntimeError("fake credential echoed by vendor")
     client = Mock()
     monkeypatch.setattr(tracing, "Langfuse", Mock(return_value=client))
-    monkeypatch.setattr(tracing, "CallbackHandler", Mock(side_effect=error))
+    monkeypatch.setattr(tracing, "MaskedErrorsHandler", Mock(side_effect=error))
     settings = Settings(
         trace_backends=("langfuse",),
         langfuse_public_key_ref=PUBLIC_REF,
@@ -103,7 +110,7 @@ def test_callback_failure_is_chained_without_key_text(monkeypatch: pytest.Monkey
 def test_successful_flush_calls_the_configured_client(monkeypatch: pytest.MonkeyPatch) -> None:
     client, handler = Mock(), Mock()
     monkeypatch.setattr(tracing, "Langfuse", Mock(return_value=client))
-    monkeypatch.setattr(tracing, "CallbackHandler", Mock(return_value=handler))
+    monkeypatch.setattr(tracing, "MaskedErrorsHandler", Mock(return_value=handler))
     built = tracing.build_tracing(
         Settings(
             trace_backends=("langfuse",),
@@ -227,3 +234,47 @@ async def start_and_close(app: FastAPI, settings: Settings) -> None:
         supervisor = await main.start_runtime(app, settings, Mock(), cleanup)
         assert supervisor is not None
         cleanup.push_async_callback(supervisor.shutdown)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Bearer Bob.", 'Bearer "abc"', "bearer token: x", "uses sk-learn here"],
+)
+def test_prose_near_key_prefixes_stays_whole(text: str) -> None:
+    assert redact_keys(text) == text
+
+
+def test_an_error_echoing_a_key_reaches_the_trace_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    exported = InMemorySpanExporter()
+
+    def provider() -> TracerProvider:
+        spans = TracerProvider()
+        spans.add_span_processor(SimpleSpanProcessor(exported))
+        return spans
+
+    def failing(question: str) -> str:
+        raise RuntimeError(f"Incorrect API key provided: {LEAKED}")
+
+    monkeypatch.setattr(tracing, "TracerProvider", provider)
+    # Langfuse's own exporter would retry the unreachable server at exit; spans are read above.
+    monkeypatch.setattr(
+        LangfuseTransformingSpanExporter, "export", lambda self, spans: SpanExportResult.SUCCESS
+    )
+    public_key = f"pk-lf-{uuid.uuid4()}"
+    settings = Settings(
+        trace_backends=("langfuse",),
+        langfuse_public_key_ref=PUBLIC_REF,
+        langfuse_secret_key_ref=SECRET_REF,
+        langfuse_base_url="http://127.0.0.1:9",
+    )
+    keys = {PUBLIC_REF: public_key, SECRET_REF: "sk-lf-fake-secret-key"}
+    built = tracing.build_tracing(settings, read_key=lambda ref: keys[ref or ""])
+    with pytest.raises(RuntimeError):
+        RunnableLambda(failing).invoke("q", {"callbacks": built.callbacks})
+
+    [span] = exported.get_finished_spans()
+    attributes = dict(span.attributes or {})
+    assert span.status.description == "Incorrect API key provided: ***"
+    assert attributes["langfuse.observation.status_message"] == span.status.description
+    assert LEAKED not in repr(attributes)
+    get_client(public_key=public_key).shutdown()  # while export is still patched

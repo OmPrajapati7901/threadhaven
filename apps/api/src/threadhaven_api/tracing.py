@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, override
 
 import structlog
 from langchain_core.callbacks import BaseCallbackHandler
@@ -36,6 +36,20 @@ def mask_keys(*, data: Any, **kwargs: Any) -> Any:  # noqa: ANN401 (Langfuse Mas
     return data
 
 
+class MaskedErrorsHandler(CallbackHandler):
+    """Langfuse's handler with key-like text redacted from error messages. Langfuse's mask
+    covers input, output and metadata only; the status message (str(error), which a vendor
+    error can fill with part of a rejected key) also becomes the OTel span status, which
+    export-stage masking cannot change."""
+
+    @override
+    def _get_error_level_and_status_message(
+        self, error: BaseException
+    ) -> tuple[Literal["DEFAULT", "ERROR"], str]:
+        level, message = super()._get_error_level_and_status_message(error)
+        return level, redact_keys(message)
+
+
 def _key(ref: str | None, setting: str, read_key: Callable[[str | None], str]) -> str:
     if not ref:
         raise ValueError(f"{setting} is required for langfuse")
@@ -64,7 +78,7 @@ def build_tracing(
             tracer_provider=TracerProvider(),
             mask=mask_keys,
         )
-        handler = CallbackHandler(public_key=public_key)
+        handler = MaskedErrorsHandler(public_key=public_key)
     except Exception as error:
         raise RuntimeError("failed to initialize langfuse tracing") from error
 
