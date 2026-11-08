@@ -1,6 +1,6 @@
 # ADR-0004: Own durable run journal; no DBOS Transact or LangGraph
 
-**Status**: Accepted
+**Status**: Superseded in part by [ADR-0005](0005-adopt-langgraph-and-langchain.md) (2026-11-07): LangGraph's checkpointer now owns the resume position; the lease, supervisor, run events and state machine stay as decided here
 **Date**: 2026-10-18 (decided 2026-10-18 in spike S4, `docs/spikes/S4.md`)
 
 ## Context

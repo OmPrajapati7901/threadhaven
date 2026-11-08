@@ -26,7 +26,7 @@ card has built it.
 | The M1 context assembler is written | System prompt assembled in fixed tiers (stable, then context, then volatile); a test that the prefix is byte-identical across the calls of one run, so local and cloud prompt caches reuse it | §1.3 | Hermes prompt assembly |
 | An OpenAI-compatible endpoint needs special handling (spikes S3, S6) | A declarative quirks object passed to `OpenAICompatAdapter`, never a branch on `base_url` | §3.3 | Hermes `ProviderProfile` |
 | A second model role exists (M1 citation verifier) | A role-to-adapter mapping chosen in the composition root | §3.3, §3.4 | |
-| A second model adapter exists (Anthropic) | Tracing (`gen_ai.*` spans) and any shared retry as decorators around `ModelAdapter`; the contract suite runs on both | §3.5, §4.1, §4.4 | |
+| A second chat model is built (Anthropic) | Tracing through LangChain callbacks passed in from the composition root, and the shared retry in the model node, never per provider; the chat-model contract suite runs on both (ADR-0005) | §3.5, §4.1, §4.4 | |
 | Pinned models return reasoning that must be sent back (S3, S6) | One opaque field on the assistant message contract, never one per vendor | §3.2 | Hermes stores five vendor columns |
 | The M3 policy engine is written | `decide()` checks hard denials first, then grants, then asks; approval and tool-execution states use a transition table like `check_transition` | §3.3, §3.7 | Hermes approval floors |
 | The M3 sandbox driver is written | One function builds every subprocess environment from an allowlist; nothing copies `os.environ` | §1.9 | Hermes env builder |

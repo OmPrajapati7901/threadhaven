@@ -112,7 +112,9 @@ source_modules =
 forbidden_modules =
     threadhaven_evals
 
-# AGENTS.md: no agent or LLM frameworks unless an ADR approves one.
+# AGENTS.md: no agent or LLM frameworks unless an ADR approves one. ADR-0005 approves LangGraph,
+# langchain-core and the chat-model integrations below; the umbrella `langchain` package and
+# LiteLLM stay banned everywhere.
 [importlinter:contract:no-agent-frameworks]
 name = No agent or LLM frameworks without an ADR
 type = forbidden
@@ -126,6 +128,64 @@ source_modules =
     threadhaven_tools
 forbidden_modules =
     langchain
+    litellm
+
+# ADR-0005: the graph runtime lives in core only; the composition roots reach it through core.
+[importlinter:contract:orchestration-in-core]
+name = Only core imports LangGraph
+type = forbidden
+source_modules =
+    threadhaven_api
+    threadhaven_contracts
+    threadhaven_db
+    threadhaven_evals
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    langgraph
+allow_indirect_imports = True
+
+# ADR-0005: provider integrations stay behind providers, like the model SDKs they wrap.
+[importlinter:contract:chat-integrations-in-providers]
+name = Only providers import LangChain provider integrations
+type = forbidden
+source_modules =
+    threadhaven_api
+    threadhaven_contracts
+    threadhaven_core
+    threadhaven_db
+    threadhaven_evals
+    threadhaven_tools
+forbidden_modules =
+    langchain_openai
+    langchain_anthropic
+allow_indirect_imports = True
+
+# ADR-0005: tracing backends are wired in the API's composition root and passed in as callbacks.
+[importlinter:contract:tracing-in-api]
+name = Only the API app imports tracing backends
+type = forbidden
+source_modules =
+    threadhaven_contracts
+    threadhaven_core
+    threadhaven_db
+    threadhaven_evals
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    langsmith
+    langfuse
+allow_indirect_imports = True
+
+# ADR-0005: contracts and persistence stay framework-free; tools never see LangChain types.
+[importlinter:contract:framework-free-core-data]
+name = Contracts, db and tools never import LangChain
+type = forbidden
+source_modules =
+    threadhaven_contracts
+    threadhaven_db
+    threadhaven_tools
+forbidden_modules =
     langchain_core
     langgraph
-    litellm
+allow_indirect_imports = True

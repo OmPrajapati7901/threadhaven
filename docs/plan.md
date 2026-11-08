@@ -190,9 +190,9 @@ You asked for a recommendation rather than naming a daily driver, so candidates 
 
 | Component | Decision | Choice | Notes |
 | --- | --- | --- | --- |
-| Agent loop, planner, orchestration | Build | Plain async Python, \~2k LOC | The product's core; no agent framework |
-| Model adapters | Build thin, reuse SDKs | `openai` SDK (covers OmniRoute, OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM); `anthropic` SDK only once you add a key | One adapter now, one protocol; LiteLLM not used (see the framework table below) |
-| Durable run journal | Build | SQLAlchemy tables: runs, steps, tool executions, effect claims | DBOS Transact evaluated in a spike as the alternative |
+| Agent loop, planner, orchestration | Reuse + build (revised 2026-11-07, ADR-0005) | LangGraph `StateGraph` behind our `AgentLoop`; our phase modules as nodes | No prebuilt agents; policy, budgets and events stay ours |
+| Model adapters | Reuse (revised 2026-11-07, ADR-0005) | LangChain chat models: `ChatOpenAI` for every OpenAI-compatible endpoint (OmniRoute, OpenAI, OpenRouter, Ollama, LM Studio, vLLM), `ChatAnthropic`, one `match` arm per further provider | Built in providers; our retry and error classes; LiteLLM and the `langchain` package not used |
+| Durable run journal | Build + reuse (revised 2026-11-07, ADR-0005) | Our SQLAlchemy tables for runs, steps, events, tool executions and effect claims; LangGraph's `AsyncSqliteSaver` on `graph.sqlite` for the resume position | Supervisor, leases and the state machine stay ours (ADR-0004) |
 | API, contracts, streaming | Reuse | FastAPI, Pydantic v2, `sse-starlette` | Pydantic is the source of truth |
 | Relational store | Reuse | SQLAlchemy 2.1 + Alembic, SQLite (WAL) in MVP | Postgres supported from beta |
 | Retrieval | Reuse + build | SQLite FTS5 + `sqlite-vec`; `fastembed` local embeddings; own chunking and citation checks | pgvector adapter at beta |
@@ -204,7 +204,7 @@ You asked for a recommendation rather than naming a daily driver, so candidates 
 | Skills | Build | Agent Skills `SKILL.md` format, versioned, reviewed, eval-gated | Ideas from Hermes, Odysseus, Open WebUI |
 | Permissions, approvals | Build | Deterministic policy engine + action-hash approvals | The core differentiator |
 | Auth, secrets | Build small | `argon2-cffi`, DB sessions, AES-GCM via `cryptography` | OIDC deferred; OS keychain for desktop |
-| Observability, cost | Reuse + build | `structlog`, OpenTelemetry SDK; own usage ledger | Aspire Dashboard or Jaeger locally via OTLP |
+| Observability, cost | Reuse + build | `structlog`, OpenTelemetry SDK; own usage ledger; LangSmith and Langfuse callbacks (2026-11-07, ADR-0005) | Aspire Dashboard or Jaeger locally via OTLP; hosted traces when configured |
 | Evals | Build | pytest-based task suites with recorded fixtures | `inspect-ai` as the alternative |
 | Web client | Build | React 19 + Vite, TanStack Query/Router, shadcn/ui (Radix + Tailwind), `@hey-api/openapi-ts` |  |
 | Scheduling | Defer (next) | DB job table + `croniter` |  |
@@ -227,6 +227,8 @@ You asked for a recommendation rather than naming a daily driver, so candidates 
 **Inspiration without a dependency:** Pi's branching session tree (later "fork from here"); Pi's code-mode sandbox (later, for tool-heavy steps); Odysseus' turn contract rule *required ≤ offered ≤ executable* for tool sets; Open WebUI's Tool Search for large MCP tool sets; Hermes' curator stale → archived lifecycle for unused skills.
 
 ### Framework questions: LangChain, LangGraph, LiteLLM (2026-10-11)
+
+**Revised 2026-11-07 (ADR-0005).** The owner chose to run the loop on LangGraph, use LangChain chat models and trace to LangSmith and Langfuse. The table below is the original 2026-10-11 analysis; spike S4 and a fan-out prototype measured its costs, which ADR-0005 records and accepts. LiteLLM and the umbrella `langchain` package stay out.
 
 No framework runs the agent loop in the MVP. Every model you will use speaks the OpenAI format through OmniRoute or LM Studio, so one adapter on the official `openai` SDK covers them all; the loop, journal and approvals are the product and must emit your own events. The Anthropic adapter waits until you add an API key.
 
@@ -519,8 +521,8 @@ A messaging adapter or CLI is a client: it renders events and posts approvals th
 | --- | --- | --- | --- |
 | TypeScript clients | React 19 + Vite, TanStack Router + Query, shadcn/ui (Radix + Tailwind), `@hey-api/openapi-ts` client | Largest ecosystem; same code moves into Tauri and React Native later | SvelteKit (Open WebUI's choice) |
 | API and streaming | FastAPI, Pydantic v2, `sse-starlette`; WebSocket only for future VNC takeover and terminal | SSE fits one-way streams and survives proxies; `Last-Event-ID` gives replay | Starlette `StreamingResponse` by hand |
-| Model adapters | Own `ModelAdapter` protocol; one implementation on the official `openai` SDK now (an Anthropic one once you add a key); normalized `ModelEvent` stream | One OpenAI-compatible adapter covers OmniRoute and local servers | `pydantic-ai` direct model API; LiteLLM SDK |
-| Agent runtime, orchestration | Own async loop: plan → step → tool → observe → verify; state persisted per step | The product's core; must emit our events and obey our policy | DBOS Transact workflows wrapping the same loop |
+| Model adapters | LangChain `BaseChatModel` built in providers (`ChatOpenAI`, `ChatAnthropic`, a scripted fake); `classify_error()` maps vendor errors to `ProviderError` (2026-11-07, ADR-0005) | Every provider with a `langchain-*` package; vendor types stay in providers | Own `ModelAdapter` on the `openai` SDK (P0) |
+| Agent runtime, orchestration | LangGraph `StateGraph` behind `AgentLoop`: model, tool (one call per node run), finish and stop nodes; checkpoints in `graph.sqlite`; `interrupt()` for approvals (M3), `Send` for sub-agents (P2) (2026-11-07, ADR-0005) | Graph runtime for approvals and fan-out; our events and policy | Own async loop (P0) |
 | Run supervisor | In-process asyncio task per run with a DB lease (owner id, heartbeat every 5 s, expiry 30 s) | Restart recovery without Redis; one process is enough for one user | ARQ + Redis once runs need separate workers |
 | Tool registry, skills | Typed tool specs (Pydantic args, effect class, idempotency, timeout); skills as versioned `SKILL.md` loaded on demand | Policy needs machine-readable effects | Hermes-style toolsets |
 | MCP (next) | Official `mcp` SDK v2 client; servers launched inside the sandbox or reached over HTTP; each tool gets an effect class (default `write_external`, ask) | MCP tool annotations are hints, not guarantees | Pi's minimal client design as reference |
@@ -531,7 +533,7 @@ A messaging adapter or CLI is a client: it renders events and posts approvals th
 | Auth, isolation | Single owner; argon2 password; DB sessions; scoped API tokens; every row has `workspace_id` from day one | Multi-user later without migration of ownership | OIDC via Authlib |
 | Data, files, artifacts | SQLite WAL via SQLAlchemy 2 async (`aiosqlite`); content-addressed file store on disk | One-file backup; same engine on desktop | Postgres from the start |
 | Background jobs, scheduling | Run supervisor now; DB `scheduled_jobs` + `croniter` in beta | No broker to operate | APScheduler 3.x |
-| Observability, cost | `structlog` JSON logs, OpenTelemetry spans per run/step/tool, usage ledger rows per model call | Run timeline doubles as trace viewer | Aspire Dashboard or Jaeger locally via OTLP (see below) |
+| Observability, cost | `structlog` JSON logs, OpenTelemetry spans per run/step/tool, usage ledger rows per model call; LangSmith and Langfuse callbacks when configured (ADR-0005) | Run timeline doubles as trace viewer | Aspire Dashboard or Jaeger locally via OTLP |
 
 ### Task lifecycle: request to verified result
 
@@ -691,6 +693,7 @@ Day to day you look inside Threadhaven; for deep debugging you start one light l
 | Traces only, without Aspire | Jaeger v2 all-in-one (Apache-2.0, v2.22.0), or otel-desktop-viewer (Apache-2.0, v0.5.0) as a single binary | Small | Alternative |
 | Prompts, tool calls and tokens per span | Arize Phoenix run locally (Elastic License 2.0, v20.21.0: fine for personal use, not for offering as a service) | One Python process | Optional, when tuning prompts |
 | Persistent dashboards later | `grafana/otel-lgtm` (Apache-2.0 repo bundling AGPL Grafana, Loki and Tempo, run unmodified) or OpenObserve (AGPL-3.0) | Heavier | On an always-on box |
+| Hosted run traces (2026-11-07, ADR-0005) | LangSmith and Langfuse Cloud through LangChain callbacks, each enabled by `THREADHAVEN_TRACE_BACKENDS`; full prompts, tool results and answers | None locally; data leaves the machine | Always, when configured |
 
 Not recommended on a 16 GB laptop: self-hosted Langfuse, which needs PostgreSQL, Redis or Valkey, ClickHouse and S3-compatible storage per its [self-hosting page](https://langfuse.com/self-hosting), and SigNoz, which also runs on ClickHouse.
 
@@ -1259,6 +1262,8 @@ The largest risks are human and scope-related, not technical: a solo developer w
 | 12 | Reference projects ship the same differentiators | Competitive | High | Low for personal use; medium if commercialised | Measure your outcomes, not feature parity; stay narrow | A reference project closes your measured gap |
 | 13 | Licence contamination from copied code | Legal | Low | High | No copying from AGPL or Open WebUI code; provenance note in ADRs; licence scan in CI | Any file with foreign copyright header |
 | 14 | Name conflict for "Threadhaven" | Legal | Low | Medium | Trademark and domain search before any public release | Search hit in your class |
+| 15 | Hosted traces (LangSmith, Langfuse) hold private document text (2026-11-07, ADR-0005) | Security | Certain when enabled | Medium | Per-backend opt-in in settings; keys in the Keychain; clear `trace_backends` to stop | A trace project shared beyond the owner |
+| 16 | LangGraph replay semantics or checkpoint format change on upgrade (ADR-0005) | Technical | Medium | High | One unit of work per node; locked resume tests; kill -9 harness; a stored-checkpoint compatibility test before any `langgraph-checkpoint` upgrade | Resume test or harness failure after a dependency bump |
 
 **Risks added by your setup**
 
@@ -1503,8 +1508,8 @@ T1–T10 are now 24 task cards in docs/cards (109–144 h; P0-24 was added for t
 | --- | --- | --- | --- |
 | D1 | Build a focused app on libraries | Only path that keeps behaviour in Python and owns the differentiators | A runtime offers exact-action approvals and journaling with a clean licence |
 | D2 | No code from Odysseus or Open WebUI | AGPL and branding-clause obligations | Never, without legal review |
-| D3 | Own agent loop; no agent framework | Events, policy and journal must be ours | Loop exceeds \~3k LOC with framework-shaped duplication |
-| D4 | One OpenAI-compatible adapter now (OmniRoute, LM Studio); Anthropic adapter when a key exists; no LiteLLM or LangChain | Small surface; supply-chain risk | A third provider family is needed that is not OpenAI-compatible |
+| D3 | Own agent loop; no agent framework. **Revised 2026-11-07 (ADR-0005):** the loop runs on LangGraph behind `AgentLoop`; policy, budgets, events, state machine and supervisor stay ours | Graph runtime for approvals and fan-out | M3 or P2 needs more than one workaround for LangGraph's replay semantics |
+| D4 | One OpenAI-compatible adapter now; no LiteLLM or LangChain. **Revised 2026-11-07 (ADR-0005):** LangChain chat models (`ChatOpenAI`, `ChatAnthropic`, one arm per further provider); LiteLLM and the `langchain` package still out | One model interface for every provider | A provider needs behaviour its LangChain integration lacks |
 | D5 | SQLite only in MVP; Postgres at beta | One file, same engine as desktop | Second user, lock errors, or > 1M chunks |
 | D6 | No Redis or queue in MVP | One process suffices for one user | > 3 concurrent runs routinely or long scheduled jobs |
 | D7 | SSE for streams; WebSockets only for terminal and VNC | One-way streams, replay via event ids | A truly bidirectional feature appears |
@@ -1536,17 +1541,18 @@ T1–T10 are now 24 task cards in docs/cards (109–144 h; P0-24 was added for t
 
 | ID | Decision (component questions) | Rationale | Revisit when |
 | --- | --- | --- | --- |
-| D25 | No LangChain or LiteLLM; own loop on the `openai` SDK; LangGraph evaluated in spike S4 | OmniRoute already routes; the loop, journal and approvals are the product | S4 favours LangGraph, or OmniRoute is dropped |
+| D25 | No LangChain or LiteLLM; own loop on the `openai` SDK; LangGraph evaluated in spike S4. **Revised 2026-11-07 (ADR-0005):** LangGraph, langchain-core and the provider integrations adopted by owner decision; LiteLLM still out | Owner decision after S4 and the fan-out prototype | A LangGraph upgrade breaks a stored checkpoint |
 | D26 | shadcn/ui (Radix + Tailwind) in `packages/ts/ui` | Owned, accessible components that coding agents know | — |
 | D27 | Memory and skills follow Hermes Agent's shapes and limits, with approval on by default and id-addressed entries | Most developed reference design; MIT | Memory acceptance above 95% for 8 weeks |
-| D28 | Observability: in-app timeline and JSON logs always; Aspire Dashboard on demand via OTLP; no hosted service | Fits 16 GB and keeps data local | An always-on box arrives |
+| D28 | Observability: in-app timeline and JSON logs always; Aspire Dashboard on demand via OTLP. **Revised 2026-11-07 (ADR-0005):** hosted traces allowed, see D29 | Fits 16 GB and keeps data local by default | An always-on box arrives |
+| D29 | LangSmith and Langfuse traces through LangChain callbacks, each optional, always on when configured, full content; keys from the Keychain (2026-11-07, ADR-0005) | Owner wants run traces in both tools | Traces are shared beyond the owner, or content must be masked |
 
 ### Unresolved decisions and the evidence that settles them
 
 | Decision | Options | Evidence that resolves it |
 | --- | --- | --- |
 | Search provider | Brave, Tavily, Exa, self-hosted SearXNG | Run the 25 W1 questions on each: citation precision, coverage, and whether a free tier covers your volume (no paid key, D22) |
-| Durable execution | Own journal vs DBOS Transact vs LangGraph | Spike S4: resume semantics, code size, SQLite behaviour |
+| Durable execution | Settled: ADR-0004 (own journal, 2026-10-18), then ADR-0005 (LangGraph checkpointer for the resume position, 2026-11-07) | Spike S4 and the fan-out prototype |
 | Default local model | Two or three 3–8B candidates | Spike S3: W2 success and tool-call validity on your hardware |
 | Citation verifier | Small entailment model vs LLM judge | Spike S5: precision vs cost on 100 labelled claims |
 | Python version | 3.13 vs 3.14 | Wheel availability for `onnxruntime`, `sqlite-vec`, `pypdfium2` |
