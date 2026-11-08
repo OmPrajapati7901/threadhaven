@@ -161,9 +161,9 @@ forbidden_modules =
     langchain_anthropic
 allow_indirect_imports = True
 
-# ADR-0005: tracing backends are wired in the API's composition root and passed in as callbacks.
+# ADR-0005: the tracing backend is wired in the API's composition root and passed in as a callback.
 [importlinter:contract:tracing-in-api]
-name = Only the API app imports tracing backends
+name = Only the API app imports the tracing backend
 type = forbidden
 source_modules =
     threadhaven_contracts
@@ -173,8 +173,24 @@ source_modules =
     threadhaven_providers
     threadhaven_tools
 forbidden_modules =
-    langsmith
     langfuse
+allow_indirect_imports = True
+
+# ADR-0005 (amended 2026-11-07): LangSmith is not used. langchain-core imports it, so only direct
+# imports are forbidden.
+[importlinter:contract:no-langsmith]
+name = No package imports LangSmith directly
+type = forbidden
+source_modules =
+    threadhaven_api
+    threadhaven_contracts
+    threadhaven_core
+    threadhaven_db
+    threadhaven_evals
+    threadhaven_providers
+    threadhaven_tools
+forbidden_modules =
+    langsmith
 allow_indirect_imports = True
 
 # ADR-0005: contracts and persistence stay framework-free; tools never see LangChain types.

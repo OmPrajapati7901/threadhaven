@@ -1,6 +1,6 @@
-# ADR-0005: Run the agent loop on LangGraph and LangChain chat models, traced to LangSmith and Langfuse
+# ADR-0005: Run the agent loop on LangGraph and LangChain chat models, traced to Langfuse
 
-**Status**: Accepted
+**Status**: Accepted, amended 2026-11-07 (Langfuse only; LangSmith dropped)
 **Date**: 2026-11-07 (decided by the owner on 2026-11-07; supersedes ADR-0004 in part and amends
 ADR-0001)
 
@@ -77,11 +77,15 @@ Checked on 2026-11-07 with releases at least two weeks old (langgraph 1.2.17, la
      existing `ProviderError` contract.
    - The scripted fake becomes a `BaseChatModel` that reads the same JSON script, so the e2e
      fixture and `THREADHAVEN_FAKE_SCRIPT` keep working.
-4. **Tracing goes to LangSmith and Langfuse, each optional, always on when configured, with full
-   content.**
-   - The callbacks are built in `apps/api` from settings, with keys read from the Keychain, and
-     are passed into the loop's run config.
-   - Code never reads `LANGSMITH_*` or `LANGFUSE_*` environment variables.
+4. **Tracing goes to Langfuse, optional, always on when configured, with full content.**
+   - Amended the same day by the owner: LangSmith is dropped for now. The first version of this
+     decision traced to both. `trace_backends` stays a list, so LangSmith (or another backend) is
+     one more value and one more callback in a later card.
+   - `langsmith` is still installed, because `langchain-core` depends on it, but no package
+     imports it (`.importlinter` contract `no-langsmith`).
+   - The callback is built in `apps/api` from settings, with keys read from the Keychain, and is
+     passed into the loop's run config.
+   - Code never reads `LANGFUSE_*` (or `LANGSMITH_*`) environment variables.
    - Langfuse gets its own OpenTelemetry tracer provider, so the app's provider (P0-23) is left
      alone.
    - Traces carry private document text to hosted services; the owner accepts this.
@@ -105,7 +109,7 @@ Checked on 2026-11-07 with releases at least two weeks old (langgraph 1.2.17, la
    - **Layers (`.importlinter`, `AGENTS.md`):**
      - `langgraph` only in core;
      - `langchain_openai` and `langchain_anthropic` only in providers;
-     - `langsmith` and `langfuse` only in apps/api;
+     - `langfuse` only in apps/api, and no direct `langsmith` import anywhere;
      - no framework in contracts or db;
      - `langchain` and `litellm` stay banned everywhere.
 
@@ -135,7 +139,7 @@ Plan decisions D3, D4, D25 and D28 are revised, and D29 is added (`docs/plan.md`
 
 ### Positive
 - Provider breadth, `interrupt()` for M3 and `Send` for P2 come from maintained libraries.
-- Traces of every run in LangSmith and Langfuse.
+- Traces of every run in Langfuse.
 
 ### Negative
 - About 40 new packages; the supply-chain risk (plan risk 6) grows.
