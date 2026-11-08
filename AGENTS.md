@@ -22,8 +22,8 @@ contracts and on `threadhaven_core.interfaces` (protocols, tool definition types
 untrusted-content wrapper); they never read settings, the composition root in apps/api passes
 values in. Packages never import apps. Vendor libraries stay behind their adapter: `openai`,
 `anthropic`, `langchain_openai` and `langchain_anthropic` only in providers; `langgraph` only in
-core; `langsmith` and `langfuse` only in apps/api; FastAPI only in apps/api; SQLAlchemy never in
-contracts, providers or tools; `langchain_core` and `langgraph` never in contracts, db or tools
+core; `langfuse` only in apps/api; `langsmith` nowhere (langchain-core pulls it in, we never
+import it); FastAPI only in apps/api; SQLAlchemy never in contracts, providers or tools; `langchain_core` and `langgraph` never in contracts, db or tools
 (ADR-0005). TS apps import only @threadhaven/api-client and @threadhaven/ui. No LLM or MCP SDK in
 any TypeScript package (`scripts/check_ts_deps.py`).
 
@@ -34,8 +34,8 @@ any TypeScript package (`scripts/check_ts_deps.py`).
 - Never edit existing lint/format configs to make checks pass (a hook blocks it in Claude Code and OpenCode).
 - No new dependencies unless the card names them. No agent or LLM frameworks unless an ADR
   approves one: ADR-0005 approves `langgraph`, `langgraph-checkpoint-sqlite`, `langchain-core`,
-  `langchain-openai`, `langchain-anthropic`, `langsmith` and `langfuse`; the umbrella `langchain`
-  package and LiteLLM stay banned. No prebuilt agents (`langgraph.prebuilt`, `create_agent`,
+  `langchain-openai`, `langchain-anthropic` and `langfuse`; the umbrella `langchain` package and
+  LiteLLM stay banned. No prebuilt agents (`langgraph.prebuilt`, `create_agent`,
   `create_react_agent`, `ToolNode`): they bypass `policy.decide()`.
 - Python 3.14 (ADR-0003; UUIDv7 via stdlib `uuid.uuid7()`), full type hints, `X | None`, pyright strict in contracts/core/db/providers/tools, ruff for lint + format. Pydantic v2 for every boundary model.
 - Files <= 300 lines, functions <= 50 lines (`just check` measures files and Python functions;
@@ -49,8 +49,8 @@ any TypeScript package (`scripts/check_ts_deps.py`).
 - Secrets come from the vault at call time, never in prompts, logs or events. The one exception is
   the owner's development fallback: `THREADHAVEN_MODEL_API_KEY` in a git-ignored `.env`, read only
   by the app's entry point and only when no Keychain ref is set. Code never reads `.env` itself.
-  Tracing keys (LangSmith, Langfuse) come from Keychain refs; code never reads `LANGSMITH_*` or
-  `LANGFUSE_*` variables, the composition root passes clients in.
+  Langfuse keys come from Keychain refs; code never reads `LANGFUSE_*` (or `LANGSMITH_*`)
+  variables, the composition root passes the client in.
 
 ## Design invariants (every card and every review)
 - Enforcement is a direct call that fails closed (policy, budgets, workspace scoping). Observers

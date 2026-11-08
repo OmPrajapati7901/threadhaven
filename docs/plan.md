@@ -204,7 +204,7 @@ You asked for a recommendation rather than naming a daily driver, so candidates 
 | Skills | Build | Agent Skills `SKILL.md` format, versioned, reviewed, eval-gated | Ideas from Hermes, Odysseus, Open WebUI |
 | Permissions, approvals | Build | Deterministic policy engine + action-hash approvals | The core differentiator |
 | Auth, secrets | Build small | `argon2-cffi`, DB sessions, AES-GCM via `cryptography` | OIDC deferred; OS keychain for desktop |
-| Observability, cost | Reuse + build | `structlog`, OpenTelemetry SDK; own usage ledger; LangSmith and Langfuse callbacks (2026-11-07, ADR-0005) | Aspire Dashboard or Jaeger locally via OTLP; hosted traces when configured |
+| Observability, cost | Reuse + build | `structlog`, OpenTelemetry SDK; own usage ledger; Langfuse callback (2026-11-07, ADR-0005) | Aspire Dashboard or Jaeger locally via OTLP; hosted traces when configured |
 | Evals | Build | pytest-based task suites with recorded fixtures | `inspect-ai` as the alternative |
 | Web client | Build | React 19 + Vite, TanStack Query/Router, shadcn/ui (Radix + Tailwind), `@hey-api/openapi-ts` |  |
 | Scheduling | Defer (next) | DB job table + `croniter` |  |
@@ -228,7 +228,7 @@ You asked for a recommendation rather than naming a daily driver, so candidates 
 
 ### Framework questions: LangChain, LangGraph, LiteLLM (2026-10-11)
 
-**Revised 2026-11-07 (ADR-0005).** The owner chose to run the loop on LangGraph, use LangChain chat models and trace to LangSmith and Langfuse. The table below is the original 2026-10-11 analysis; spike S4 and a fan-out prototype measured its costs, which ADR-0005 records and accepts. LiteLLM and the umbrella `langchain` package stay out.
+**Revised 2026-11-07 (ADR-0005).** The owner chose to run the loop on LangGraph, use LangChain chat models and trace to Langfuse (LangSmith dropped the same day). The table below is the original 2026-10-11 analysis; spike S4 and a fan-out prototype measured its costs, which ADR-0005 records and accepts. LiteLLM and the umbrella `langchain` package stay out.
 
 No framework runs the agent loop in the MVP. Every model you will use speaks the OpenAI format through OmniRoute or LM Studio, so one adapter on the official `openai` SDK covers them all; the loop, journal and approvals are the product and must emit your own events. The Anthropic adapter waits until you add an API key.
 
@@ -533,7 +533,7 @@ A messaging adapter or CLI is a client: it renders events and posts approvals th
 | Auth, isolation | Single owner; argon2 password; DB sessions; scoped API tokens; every row has `workspace_id` from day one | Multi-user later without migration of ownership | OIDC via Authlib |
 | Data, files, artifacts | SQLite WAL via SQLAlchemy 2 async (`aiosqlite`); content-addressed file store on disk | One-file backup; same engine on desktop | Postgres from the start |
 | Background jobs, scheduling | Run supervisor now; DB `scheduled_jobs` + `croniter` in beta | No broker to operate | APScheduler 3.x |
-| Observability, cost | `structlog` JSON logs, OpenTelemetry spans per run/step/tool, usage ledger rows per model call; LangSmith and Langfuse callbacks when configured (ADR-0005) | Run timeline doubles as trace viewer | Aspire Dashboard or Jaeger locally via OTLP |
+| Observability, cost | `structlog` JSON logs, OpenTelemetry spans per run/step/tool, usage ledger rows per model call; Langfuse callback when configured (ADR-0005) | Run timeline doubles as trace viewer | Aspire Dashboard or Jaeger locally via OTLP |
 
 ### Task lifecycle: request to verified result
 
@@ -693,7 +693,7 @@ Day to day you look inside Threadhaven; for deep debugging you start one light l
 | Traces only, without Aspire | Jaeger v2 all-in-one (Apache-2.0, v2.22.0), or otel-desktop-viewer (Apache-2.0, v0.5.0) as a single binary | Small | Alternative |
 | Prompts, tool calls and tokens per span | Arize Phoenix run locally (Elastic License 2.0, v20.21.0: fine for personal use, not for offering as a service) | One Python process | Optional, when tuning prompts |
 | Persistent dashboards later | `grafana/otel-lgtm` (Apache-2.0 repo bundling AGPL Grafana, Loki and Tempo, run unmodified) or OpenObserve (AGPL-3.0) | Heavier | On an always-on box |
-| Hosted run traces (2026-11-07, ADR-0005) | LangSmith and Langfuse Cloud through LangChain callbacks, each enabled by `THREADHAVEN_TRACE_BACKENDS`; full prompts, tool results and answers | None locally; data leaves the machine | Always, when configured |
+| Hosted run traces (2026-11-07, ADR-0005) | Langfuse Cloud (or a self-hosted Langfuse) through its LangChain callback, enabled by `THREADHAVEN_TRACE_BACKENDS`; full prompts, tool results and answers | None locally; data leaves the machine | Always, when configured |
 
 Not recommended on a 16 GB laptop: self-hosted Langfuse, which needs PostgreSQL, Redis or Valkey, ClickHouse and S3-compatible storage per its [self-hosting page](https://langfuse.com/self-hosting), and SigNoz, which also runs on ClickHouse.
 
@@ -1262,7 +1262,7 @@ The largest risks are human and scope-related, not technical: a solo developer w
 | 12 | Reference projects ship the same differentiators | Competitive | High | Low for personal use; medium if commercialised | Measure your outcomes, not feature parity; stay narrow | A reference project closes your measured gap |
 | 13 | Licence contamination from copied code | Legal | Low | High | No copying from AGPL or Open WebUI code; provenance note in ADRs; licence scan in CI | Any file with foreign copyright header |
 | 14 | Name conflict for "Threadhaven" | Legal | Low | Medium | Trademark and domain search before any public release | Search hit in your class |
-| 15 | Hosted traces (LangSmith, Langfuse) hold private document text (2026-11-07, ADR-0005) | Security | Certain when enabled | Medium | Per-backend opt-in in settings; keys in the Keychain; clear `trace_backends` to stop | A trace project shared beyond the owner |
+| 15 | Hosted traces (Langfuse) hold private document text (2026-11-07, ADR-0005) | Security | Certain when enabled | Medium | Opt-in in settings; keys in the Keychain; clear `trace_backends` to stop | A trace project shared beyond the owner |
 | 16 | LangGraph replay semantics or checkpoint format change on upgrade (ADR-0005) | Technical | Medium | High | One unit of work per node; locked resume tests; kill -9 harness; a stored-checkpoint compatibility test before any `langgraph-checkpoint` upgrade | Resume test or harness failure after a dependency bump |
 
 **Risks added by your setup**
@@ -1545,7 +1545,7 @@ T1–T10 are now 24 task cards in docs/cards (109–144 h; P0-24 was added for t
 | D26 | shadcn/ui (Radix + Tailwind) in `packages/ts/ui` | Owned, accessible components that coding agents know | — |
 | D27 | Memory and skills follow Hermes Agent's shapes and limits, with approval on by default and id-addressed entries | Most developed reference design; MIT | Memory acceptance above 95% for 8 weeks |
 | D28 | Observability: in-app timeline and JSON logs always; Aspire Dashboard on demand via OTLP. **Revised 2026-11-07 (ADR-0005):** hosted traces allowed, see D29 | Fits 16 GB and keeps data local by default | An always-on box arrives |
-| D29 | LangSmith and Langfuse traces through LangChain callbacks, each optional, always on when configured, full content; keys from the Keychain (2026-11-07, ADR-0005) | Owner wants run traces in both tools | Traces are shared beyond the owner, or content must be masked |
+| D29 | Langfuse traces through its LangChain callback, optional, always on when configured, full content; keys from the Keychain; LangSmith dropped (2026-11-07, ADR-0005 as amended) | Owner wants hosted run traces in one tool; LangSmith can come back as a second backend in `trace_backends` | Traces are shared beyond the owner, or content must be masked |
 
 ### Unresolved decisions and the evidence that settles them
 
