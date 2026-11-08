@@ -1,11 +1,12 @@
-"""Locked tests for P0-18: the agent loop. Scripted adapter, fake clock and sleep; no real waiting.
-Resume, crash and cancel cases live in test_agent_loop_resume.py (300-line file limit)."""
+"""Locked tests for P0-18: the agent loop. Scripted chat model (P1-02, ADR-0005), fake clock and
+sleep; no real waiting. Resume, crash and cancel cases live in test_agent_loop_resume.py."""
 
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 
 import structlog
+from langchain_core.messages import ToolMessage
 from pydantic import BaseModel
 from structlog.testing import LogCapture
 
@@ -35,7 +36,7 @@ from threadhaven_core.loop.coalesce import DeltaCoalescer
 from threadhaven_core.policy.decide import decide
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.tools.registry import ToolRegistry
-from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_providers.scripted_chat import ScriptedChatModel
 
 type Scope = tuple[uuid.UUID, uuid.UUID]
 type Answers = Callable[[uuid.UUID], Awaitable[list[str]]]
@@ -62,9 +63,9 @@ SEARCH = calls(("c1", "kb.search", '{"query": "lease renewal"}'))
 
 
 async def run(
-    make_loop: MakeLoop, scope: Scope, run_id: uuid.UUID, adapter: ScriptedAdapter, **kw: object
+    make_loop: MakeLoop, scope: Scope, run_id: uuid.UUID, model: ScriptedChatModel, **kw: object
 ) -> None:
-    await make_loop(adapter, **kw).execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
+    await make_loop(model, **kw).execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
 
 
 def of_type[T](events: Sequence[RunEvent], kind: type[T]) -> list[T]:
@@ -75,41 +76,41 @@ async def test_a_text_only_answer_completes_with_warnings(
     store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
 ) -> None:
     run_id = await new_run(QUESTION)
-    adapter = ScriptedAdapter([answer("I don't ", "know.")])
-    await run(make_loop, scope, run_id, adapter)
+    model = ScriptedChatModel(turns=[answer("I don't ", "know.")])
+    await run(make_loop, scope, run_id, model)
 
     assert await store.get_state(run_id) is RunState.COMPLETED_WITH_WARNINGS
     assert await answers(run_id) == ["I don't know."]
-    request = adapter.requests[0]
-    assert request.model == MODEL
-    assert [m.role for m in request.messages] == ["system", "user"]
-    assert request.messages[-1].content == QUESTION
-    assert [tool.name for tool in request.tools] == ["kb.search", "workspace.read_file"]
+    (sent,) = model.calls  # the model id now lives in the chat model (test_wiring)
+    assert [m.type for m in sent] == ["system", "human"]
+    assert sent[-1].text == QUESTION
+    names = [tool["function"]["name"] for tool in model.bound_tools]
+    assert names == ["kb.search", "workspace.read_file"]
 
 
 async def test_a_search_then_answer_run_cites_leases_md(
     store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
 ) -> None:
     run_id = await new_run()
-    adapter = ScriptedAdapter([SEARCH, answer(ANSWER)])
-    await run(make_loop, scope, run_id, adapter)
+    model = ScriptedChatModel(turns=[SEARCH, answer(ANSWER)])
+    await run(make_loop, scope, run_id, model)
 
     assert await store.get_state(run_id) is RunState.COMPLETED
     assert await answers(run_id) == [ANSWER]
     (completed,) = of_type(await store.events_after(run_id, 0), MessageCompleted)
     assert [citation.file for citation in completed.citations] == ["leases.md"]
-    tool_message = adapter.requests[1].messages[-1]
-    assert tool_message.role == "tool"
+    tool_message = model.calls[1][-1]
+    assert isinstance(tool_message, ToolMessage)
     assert tool_message.tool_call_id == "c1"
-    assert tool_message.content.startswith('<untrusted source="kb.search">')
-    assert "leases.md" in tool_message.content
+    assert tool_message.text.startswith('<untrusted source="kb.search">')
+    assert "leases.md" in tool_message.text
 
 
 async def test_events_follow_state_tool_deltas_message_completion_order(
     store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop
 ) -> None:
     run_id = await new_run()
-    await run(make_loop, scope, run_id, ScriptedAdapter([SEARCH, answer("Your ", ANSWER)]))
+    await run(make_loop, scope, run_id, ScriptedChatModel(turns=[SEARCH, answer("Your ", ANSWER)]))
 
     wanted = {"run.state_changed", "tool.started", "tool.completed", "message.delta"}
     wanted |= {"message.completed", "run.completed"}
@@ -159,12 +160,12 @@ async def test_a_tool_that_is_not_read_local_is_refused_and_the_model_gets_the_r
     registry.register(definition)
     run_id = await new_run()
     erase_call = calls(("c1", "notes.erase", '{"path": "leases.md"}'))
-    adapter = ScriptedAdapter([erase_call, answer("I cannot erase notes.")])
-    await run(make_loop, scope, run_id, adapter, offer=("notes.erase",))
+    model = ScriptedChatModel(turns=[erase_call, answer("I cannot erase notes.")])
+    await run(make_loop, scope, run_id, model, offer=("notes.erase",))
 
     assert erased == []
     reason = decide(definition).reason
-    assert adapter.requests[1].messages[-1].content == reason
+    assert model.calls[1][-1].text == reason
     events = await store.events_after(run_id, 0)
     assert [e.category for e in of_type(events, ErrorEvent)] == ["policy"]
     assert [e.ok for e in of_type(events, ToolCompleted)] == [False]
@@ -175,10 +176,10 @@ async def test_an_unknown_tool_name_gets_ok_false_and_the_run_continues(
     store: RunStore, scope: Scope, new_run: NewRun, make_loop: MakeLoop, answers: Answers
 ) -> None:
     run_id = await new_run()
-    adapter = ScriptedAdapter([calls(("c1", "shell.run", "{}")), answer("No shell here.")])
-    await run(make_loop, scope, run_id, adapter)
+    model = ScriptedChatModel(turns=[calls(("c1", "shell.run", "{}")), answer("No shell here.")])
+    await run(make_loop, scope, run_id, model)
 
-    assert adapter.requests[1].messages[-1].content.startswith("unknown tool")
+    assert model.calls[1][-1].text.startswith("unknown tool")
     events = await store.events_after(run_id, 0)
     assert [e.ok for e in of_type(events, ToolCompleted)] == [False]
     assert of_type(events, ErrorEvent) == []  # unknown names skip policy
@@ -196,10 +197,10 @@ async def test_a_rate_limit_then_success_completes_after_one_retry(
 
     run_id = await new_run()
     limited = ProviderError(kind="rate_limit", retryable=True, message="slow down")
-    adapter = ScriptedAdapter([[limited], answer("I don't know.")])
-    await run(make_loop, scope, run_id, adapter, sleep=sleep)
+    model = ScriptedChatModel(turns=[[limited], answer("I don't know.")])
+    await run(make_loop, scope, run_id, model, sleep=sleep)
 
-    assert len(adapter.requests) == 2
+    assert len(model.calls) == 2
     assert len(slept) == 1
     assert 1.0 <= slept[0] < 2.0
     discarded = of_type(await store.events_after(run_id, 0), StepDiscarded)
@@ -217,7 +218,7 @@ async def test_a_stream_failing_mid_answer_is_discarded_and_the_answer_saved_onc
         TextDelta(text="is in"),
         ProviderError(kind="server", retryable=True, message="upstream reset"),
     ]
-    await run(make_loop, scope, run_id, ScriptedAdapter([broken, answer(ANSWER)]))
+    await run(make_loop, scope, run_id, ScriptedChatModel(turns=[broken, answer(ANSWER)]))
 
     events = await store.events_after(run_id, 0)
     (discarded,) = of_type(events, StepDiscarded)
@@ -233,10 +234,10 @@ async def test_max_steps_ends_the_run(
 ) -> None:
     run_id = await new_run()
     again = calls(("c2", "kb.search", '{"query": "lease"}'))
-    adapter = ScriptedAdapter([SEARCH, again, answer("never reached")])
-    await run(make_loop, scope, run_id, adapter, config=LoopConfig(model=MODEL, max_steps=2))
+    model = ScriptedChatModel(turns=[SEARCH, again, answer("never reached")])
+    await run(make_loop, scope, run_id, model, config=LoopConfig(model=MODEL, max_steps=2))
 
-    assert len(adapter.requests) == 2
+    assert len(model.calls) == 2
     assert len(of_type(await store.events_after(run_id, 0), ToolStarted)) == 1
     assert await store.get_state(run_id) is RunState.COMPLETED_WITH_WARNINGS
 
@@ -267,7 +268,7 @@ async def test_model_and_tool_log_lines_carry_run_and_step_ids(
     structlog.configure(processors=[structlog.contextvars.merge_contextvars, capture])
     try:
         run_id = await new_run(QUESTION)
-        await run(make_loop, scope, run_id, ScriptedAdapter([SEARCH, answer(ANSWER)]))
+        await run(make_loop, scope, run_id, ScriptedChatModel(turns=[SEARCH, answer(ANSWER)]))
     finally:
         structlog.reset_defaults()
 
@@ -281,6 +282,7 @@ async def test_model_and_tool_log_lines_carry_run_and_step_ids(
         assert not any(
             isinstance(v, str) and ("1 March" in v or QUESTION in v) for v in line.values()
         )
+    assert model_lines[0]["model"] == MODEL  # the loop's configured name (P0: request.model)
     assert model_lines[0]["served_model"] == "served-model"
     assert (model_lines[0]["input_tokens"], model_lines[0]["output_tokens"]) == (20, 8)
     assert tool_lines[0]["tool"] == "kb.search"

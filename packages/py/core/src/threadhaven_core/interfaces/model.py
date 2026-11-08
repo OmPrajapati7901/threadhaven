@@ -1,24 +1,12 @@
-"""The protocol every model adapter implements; the loop depends on it, providers implement it.
+"""The model-side type the loop depends on and providers implement (ADR-0005).
 
-Stream rules (``threadhaven_providers.testing.assert_adapter_contract`` enforces them):
-
-1. Zero or more ``TextDelta`` and ``ToolCallReady`` events, then exactly one ``Usage``, then
-   exactly one ``Finished``.
-2. A failure yields exactly one ``ProviderError`` and nothing after it.
-3. Each ``ToolCallReady.call.arguments_json`` is the complete text; adapters never emit partial
-   calls.
-4. When ``cancel`` is set, the stream yields ``Finished(reason="cancelled")`` within 1 s and stops.
-5. Adapters never retry; the runtime owns retries and fallback.
+The loop calls a LangChain ``BaseChatModel``; vendor exception types stay in providers behind
+``classify_error``, which maps a failure to the ``ProviderError`` contract, or to ``None`` when
+it is not a provider failure (the loop then fails the run as internal).
 """
 
-import asyncio
-from collections.abc import AsyncIterator
-from typing import Protocol
+from collections.abc import Callable
 
-from threadhaven_contracts.model_io import ModelEvent, ModelRequest
+from threadhaven_contracts.model_io import ProviderError
 
-
-class ModelAdapter(Protocol):
-    def stream(
-        self, request: ModelRequest, *, cancel: asyncio.Event | None = None
-    ) -> AsyncIterator[ModelEvent]: ...
+type ClassifyError = Callable[[BaseException], ProviderError | None]

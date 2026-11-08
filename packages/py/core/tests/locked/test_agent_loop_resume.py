@@ -1,11 +1,14 @@
 """Locked tests for P0-18: the agent loop across crashes, resumes and cancels. A crash is the
-executor task cancelled at an await point; the resume is a new loop given the last checkpoint."""
+executor task cancelled at an await point; the resume is a new loop given the last checkpoint.
+P1-02 (ADR-0005): a scripted chat model replaces the adapter; a resumed loop gets a fresh model
+holding only the turns that remain, since a model node that re-runs plays the next turn."""
 
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 
 import pytest
+from langchain_core.messages import BaseMessage, ToolMessage
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -26,7 +29,7 @@ from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.runs.supervisor import RunSupervisor
 from threadhaven_core.tools.registry import ToolRegistry
-from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_providers.scripted_chat import ScriptedChatModel
 
 type Scope = tuple[uuid.UUID, uuid.UUID]
 type Answers = Callable[[uuid.UUID], Awaitable[list[str]]]
@@ -49,7 +52,7 @@ def calls(*ids: str, tool: str = "notes.find") -> list[ModelEvent]:
 
 
 class Gate:
-    """ScriptedAdapter's sleep: each call advances the fake clock 20 ms; call `park_at` parks
+    """ScriptedChatModel's sleep: each call advances the fake clock 20 ms; call `park_at` parks
     until `release` is set (a crash or a cancel lands there)."""
 
     def __init__(self, park_at: int) -> None:
@@ -113,6 +116,10 @@ class NotesTool:
         )
 
 
+def call_id(message: BaseMessage) -> str | None:
+    return message.tool_call_id if isinstance(message, ToolMessage) else None
+
+
 def start(loop: AgentLoop, scope: Scope, run_id: uuid.UUID) -> asyncio.Task[None]:
     return asyncio.create_task(loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event()))
 
@@ -134,15 +141,17 @@ async def test_resume_from_a_checkpoint_does_not_repeat_finished_steps(
     registry.register(notes.definition())
     run_id = await new_run()
     gate = Gate(park_at=5)  # turn 1 has three events; park inside turn 2's answer
-    first = ScriptedAdapter([calls("c1"), answer("Your lease ", "renews")], sleep=gate.sleep)
+    first = ScriptedChatModel(
+        turns=[calls("c1"), answer("Your lease ", "renews")], sleep=gate.sleep
+    )
     await crash(start(make_loop(first, clock=gate.clock, offer=OFFER), scope, run_id), gate.parked)
 
-    second = ScriptedAdapter([answer(ANSWER)])
+    second = ScriptedChatModel(turns=[answer(ANSWER)])
     await resume(make_loop(second, offer=OFFER), store, scope, run_id)
 
     assert notes.seen == ["c1"]
-    assert len(second.requests) == 1
-    assert [m.role for m in second.requests[0].messages][-2:] == ["assistant", "tool"]
+    assert len(second.calls) == 1
+    assert [m.type for m in second.calls[0]][-2:] == ["ai", "tool"]
     assert await answers(run_id) == [ANSWER]
     assert await store.get_state(run_id) is RunState.COMPLETED  # the hit survived the crash
 
@@ -152,12 +161,12 @@ async def test_resume_after_a_crash_while_streaming_discards_the_step_and_saves_
 ) -> None:
     run_id = await new_run()
     gate = Gate(park_at=4)  # three deltas streamed (one flush at 60 ms), then the crash
-    first = ScriptedAdapter([answer("The ", "renewal ", "is ", "March")], sleep=gate.sleep)
+    first = ScriptedChatModel(turns=[answer("The ", "renewal ", "is ", "March")], sleep=gate.sleep)
     await crash(start(make_loop(first, clock=gate.clock), scope, run_id), gate.parked)
     streamed = [e for e in await store.events_after(run_id, 0) if isinstance(e, MessageDelta)]
     assert streamed
 
-    await resume(make_loop(ScriptedAdapter([answer(ANSWER)])), store, scope, run_id)
+    await resume(make_loop(ScriptedChatModel(turns=[answer(ANSWER)])), store, scope, run_id)
 
     events = await store.events_after(run_id, 0)
     discarded = [e for e in events if isinstance(e, StepDiscarded)]
@@ -177,17 +186,18 @@ async def test_resume_with_one_of_two_tool_calls_answered_runs_only_the_other(
     notes = NotesTool(park_on="b")
     registry.register(notes.definition())
     run_id = await new_run()
-    task = start(make_loop(ScriptedAdapter([calls("a", "b")]), offer=OFFER), scope, run_id)
+    model = ScriptedChatModel(turns=[calls("a", "b")])
+    task = start(make_loop(model, offer=OFFER), scope, run_id)
     await crash(task, notes.parked)
 
     notes.park_on = None
-    resumed = ScriptedAdapter([answer(ANSWER)])
+    resumed = ScriptedChatModel(turns=[answer(ANSWER)])
     await resume(make_loop(resumed, offer=OFFER), store, scope, run_id)
 
     assert notes.seen == ["a", "b", "b"]
-    tail = resumed.requests[0].messages[-3:]
-    assert [(m.role, m.tool_call_id) for m in tail] == [
-        ("assistant", None),
+    tail = resumed.calls[0][-3:]
+    assert [(m.type, call_id(m)) for m in tail] == [
+        ("ai", None),
         ("tool", "a"),
         ("tool", "b"),
     ]
@@ -200,7 +210,7 @@ async def test_a_run_that_crashed_while_running_before_any_checkpoint_resumes(
     run_id = await new_run()
     await store.transition(run_id, RunState.RUNNING)
 
-    await make_loop(ScriptedAdapter([answer("I don't know.")])).execute(
+    await make_loop(ScriptedChatModel(turns=[answer("I don't know.")])).execute(
         scope[0], run_id, resume=None, cancel=asyncio.Event()
     )
 
@@ -224,8 +234,8 @@ async def test_cancel_mid_stream_ends_the_run_cancelled(
 ) -> None:
     run_id = await new_run()
     gate = Gate(park_at=3)
-    adapter = ScriptedAdapter([answer("The ", "renewal ", "is ", "March")], sleep=gate.sleep)
-    loop = make_loop(adapter, clock=gate.clock)
+    model = ScriptedChatModel(turns=[answer("The ", "renewal ", "is ", "March")], sleep=gate.sleep)
+    loop = make_loop(model, clock=gate.clock)
     supervisor = RunSupervisor(store_for, loop, factory=db, owner_id="test", sleep=never)
     queue = bus.subscribe(run_id)
     try:

@@ -1,14 +1,16 @@
 """The one place that wires bus -> store factory -> agent loop -> supervisor (composition root
-for core). The API lifespan and the recovery worker (P0-22) call it with their own adapter,
-registry and tools."""
+for core). The API lifespan and the recovery worker (P0-22) call it with their own chat model,
+classify_error, registry and tools."""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models import BaseChatModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from threadhaven_core.interfaces.model import ModelAdapter
+from threadhaven_core.interfaces.model import ClassifyError
 from threadhaven_core.loop.agent import AgentLoop, LoopConfig
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
@@ -30,9 +32,11 @@ def assemble(
     *,
     session_factory: async_sessionmaker[AsyncSession],
     bus: EventBus,
-    adapter: ModelAdapter,
+    chat_model: BaseChatModel,
+    classify_error: ClassifyError,
     registry: ToolRegistry,
     owner_id: str,
+    callbacks: Sequence[BaseCallbackHandler] = (),
     tool_names: tuple[str, ...] | None = None,
 ) -> Runtime:
     """tool_names None keeps LoopConfig's default; the recovery worker passes its own."""
@@ -48,11 +52,13 @@ def assemble(
             connection_label=settings.model_data_boundary,
         )
     loop = AgentLoop(
-        adapter=adapter,
+        chat_model=chat_model,
+        classify_error=classify_error,
         registry=registry,
         store_for=store_for,
         config=config,
         workspace_dir=settings.kb_dir,
+        callbacks=callbacks,
     )
     supervisor = RunSupervisor(
         store_for,

@@ -1,70 +1,61 @@
-"""A scripted model adapter that picks its turn from the request, so concurrent runs and
-restarted workers each get the right turn (ScriptedAdapter hands turns out in call order)."""
+"""A scripted chat model that picks its turn from the messages it is given, so concurrent runs
+and restarted workers each get the right turn (ScriptedChatModel hands turns out in call order).
+"""
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGenerationChunk
 from pydantic import TypeAdapter
 
-from threadhaven_contracts.model_io import (
-    Finished,
-    ModelEvent,
-    ModelRequest,
-    ProviderError,
-    Usage,
-)
+from threadhaven_contracts.model_io import ModelEvent, ProviderError
+from threadhaven_providers.scripted_chat import ScriptedChatModel, ScriptedProviderError
 
 type SleepFn = Callable[[float], Awaitable[None]]
 _SCRIPT = TypeAdapter(list[list[ModelEvent]])
 
 
-def turn_index(request: ModelRequest) -> int:
-    """The turn a request asks for: how many assistant messages it already holds."""
-    return sum(1 for message in request.messages if message.role == "assistant")
+def turn_index(messages: Sequence[BaseMessage]) -> int:
+    """The turn a call asks for: how many assistant messages it already holds."""
+    return sum(1 for message in messages if isinstance(message, AIMessage))
 
 
-class RecoveryAdapter:
-    """Plays turn N of the script for a request holding N assistant messages, sleeping
-    `delay_s` before each event; implements the ModelAdapter stream rules."""
+class RecoveryChatModel(ScriptedChatModel):
+    """Plays turn N of the script for messages holding N assistant messages, sleeping `delay_s`
+    before each event. A turn past the end fails as a non-retryable invalid_request."""
 
-    def __init__(
-        self,
-        turns: list[list[ModelEvent]],
-        *,
-        delay_s: float = 0.0,
-        sleep: SleepFn = asyncio.sleep,
-    ) -> None:
-        self._turns = turns
-        self._delay_s = delay_s
-        self._sleep = sleep
+    @property
+    def _llm_type(self) -> str:
+        return "recovery-scripted"
 
     @classmethod
     def from_json(
         cls, path: Path, *, delay_s: float = 0.0, sleep: SleepFn = asyncio.sleep
-    ) -> RecoveryAdapter:
+    ) -> RecoveryChatModel:
         """Load ``{"turns": [[event, ...], ...]}``; events are validated as ``ModelEvent``."""
         document = json.loads(path.read_text(encoding="utf-8"))
-        return cls(_SCRIPT.validate_python(document["turns"]), delay_s=delay_s, sleep=sleep)
+        turns = _SCRIPT.validate_python(document["turns"])
+        return cls(turns=turns, delay_s=delay_s, sleep=sleep)
 
-    async def stream(
-        self, request: ModelRequest, *, cancel: asyncio.Event | None = None
-    ) -> AsyncIterator[ModelEvent]:
-        index = turn_index(request)
-        if index >= len(self._turns):
-            message = f"the script has no turn {index} (it has {len(self._turns)})"
-            yield ProviderError(kind="invalid_request", retryable=False, message=message)
-            return
-        usage_sent = False
-        for event in self._turns[index]:
-            if cancel is not None and cancel.is_set():
-                if not usage_sent:  # rule 1: exactly one Usage right before Finished
-                    yield Usage(input_tokens=0, output_tokens=0)
-                yield Finished(reason="cancelled")
-                return
-            await self._sleep(self._delay_s)
-            usage_sent = usage_sent or isinstance(event, Usage)
-            yield event
-            if isinstance(event, ProviderError):
-                return
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        index = turn_index(messages)
+        if index >= len(self.turns):
+            message = f"the script has no turn {index} (it has {len(self.turns)})"
+            error = ProviderError(kind="invalid_request", retryable=False, message=message)
+            raise ScriptedProviderError(error)
+        self.calls.append(list(messages))
+        one_turn = ScriptedChatModel(
+            turns=[self.turns[index]], delay_s=self.delay_s, sleep=self.sleep
+        )
+        async for chunk in one_turn._astream(messages, stop=stop):
+            yield chunk

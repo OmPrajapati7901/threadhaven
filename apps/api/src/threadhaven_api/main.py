@@ -18,7 +18,7 @@ from threadhaven_api.openapi import custom_openapi
 from threadhaven_api.origin import OriginGuardMiddleware
 from threadhaven_api.runs.routes import router as runs_router
 from threadhaven_api.runs.stream import router as stream_router
-from threadhaven_api.wiring import build_adapter
+from threadhaven_api.wiring import build_chat_model
 from threadhaven_contracts import HealthResponse
 from threadhaven_core.observability import configure_logging, configure_tracing
 from threadhaven_core.runs.bus import EventBus
@@ -28,6 +28,7 @@ from threadhaven_core.runtime import assemble
 from threadhaven_core.settings import ENV_FILE, Settings
 from threadhaven_core.tools.registry import ToolRegistry
 from threadhaven_db.engine import create_engine, database_url
+from threadhaven_providers.errors import classify_error
 from threadhaven_tools.kb_search import KeywordIndex, make_kb_search
 from threadhaven_tools.workspace import READ_FILE
 
@@ -83,7 +84,7 @@ async def start_runtime(
     if app.state.executor is not None:
         return build_supervisor(app)
     try:
-        adapter = build_adapter(settings)
+        chat_model = build_chat_model(settings)
     except ValueError as error:
         log.warning("model.not_configured", reason=str(error))
         return None
@@ -91,7 +92,8 @@ async def start_runtime(
         settings,
         session_factory=app.state.sessionmaker,
         bus=app.state.event_bus,
-        adapter=adapter,
+        chat_model=chat_model,
+        classify_error=classify_error,
         registry=await build_registry(settings, index),
         owner_id=f"api-{uuid.uuid4()}",
     )

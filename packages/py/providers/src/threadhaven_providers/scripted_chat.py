@@ -9,7 +9,7 @@ from typing import Any
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.language_models.chat_models import agenerate_from_stream
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, UsageMetadata
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
@@ -130,17 +130,24 @@ def _chunk(event: ModelEvent, tool_index: int) -> AIMessageChunk:
                 ],
             )
         case Usage():
-            return AIMessageChunk(
-                content="",
-                usage_metadata={
-                    "input_tokens": event.input_tokens,
-                    "output_tokens": event.output_tokens,
-                    "total_tokens": event.input_tokens + event.output_tokens,
-                },
-            )
+            return _usage_chunk(event)
         case Finished():
             return AIMessageChunk(
                 content="", response_metadata={"finish_reason": event.reason}, chunk_position="last"
             )
         case ProviderError():
             raise ScriptedProviderError(event)
+
+
+def _usage_chunk(event: Usage) -> AIMessageChunk:
+    """Token counts, plus the served model and cached tokens where real providers report them:
+    ``response_metadata["model_name"]`` and ``input_token_details["cache_read"]``."""
+    usage: UsageMetadata = {
+        "input_tokens": event.input_tokens,
+        "output_tokens": event.output_tokens,
+        "total_tokens": event.input_tokens + event.output_tokens,
+    }
+    if event.cached_input_tokens:
+        usage["input_token_details"] = {"cache_read": event.cached_input_tokens}
+    metadata = {"model_name": event.served_model} if event.served_model else {}
+    return AIMessageChunk(content="", usage_metadata=usage, response_metadata=metadata)

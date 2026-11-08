@@ -17,7 +17,7 @@ from packages.py.core.tests.test_loop_runs_extra import World, execute
 from packages.py.core.tests.test_loop_runs_extra import world as world
 from packages.py.db.tests.locked.test_baseline import seed
 from threadhaven_contracts.events import ErrorEvent, RunEvent, UsageUpdated
-from threadhaven_contracts.model_io import Finished, ProviderError, TextDelta, Usage
+from threadhaven_contracts.model_io import Finished, ModelEvent, ProviderError, TextDelta, Usage
 from threadhaven_core.budget.guard import estimate_tokens
 from threadhaven_core.loop.agent import AgentLoop, LoopConfig
 from threadhaven_core.runs.store import RunNotFound, RunStore
@@ -25,7 +25,8 @@ from threadhaven_core.runtime import assemble
 from threadhaven_core.settings import Settings
 from threadhaven_db.models import Step, UsageRecord
 from threadhaven_db.scoping import scoped_session
-from threadhaven_providers.fake import ScriptedAdapter
+from threadhaven_providers.errors import classify_error
+from threadhaven_providers.scripted_chat import ScriptedChatModel
 from threadhaven_tools.workspace import READ_FILE
 
 USAGE = Usage(input_tokens=1_800, output_tokens=100, cached_input_tokens=5)
@@ -47,9 +48,10 @@ async def test_retry_is_checked_before_opening_another_step(world: World, limit:
     async def sleep(seconds: float) -> None:
         now[0] += 601 if limit == "wall_seconds" else 0
 
-    adapter = ScriptedAdapter([[USAGE, BUSY], [Finished(reason="stop")]])
+    adapter = ScriptedChatModel(turns=[[USAGE, BUSY], [Finished(reason="stop")]])
     loop = AgentLoop(
-        adapter=adapter,
+        chat_model=adapter,
+        classify_error=classify_error,
         registry=world.registry,
         store_for=lambda _: world.store(),
         config=LoopConfig(model="m", tool_names=("workspace.read_file",), max_output_tokens=100),
@@ -61,7 +63,7 @@ async def test_retry_is_checked_before_opening_another_step(world: World, limit:
     errors = [e for e in await world.store().events_after(run_id, 0) if isinstance(e, ErrorEvent)]
     assert len(errors) == 1
     assert errors[0].message.startswith(limit)
-    assert len(adapter.requests) == 1
+    assert len(adapter.calls) == 1
     async with scoped_session(world.factory, world.workspace_id) as session:
         assert len(list(await session.scalars(select(Step).where(Step.run_id == run_id)))) == 1
 
@@ -72,7 +74,7 @@ async def test_usage_on_each_stream_outcome(
     world: World, reported: bool, finish: Literal["stop", "cancelled", "error"]
 ) -> None:
     ending = BUSY if finish == "error" else Finished(reason=finish)
-    adapter = ScriptedAdapter([[*([USAGE] if reported else []), ending]])
+    adapter = ScriptedChatModel(turns=[[*([USAGE] if reported else []), ending]])
     run_id = await world.new_run()
     await execute(world, world.loop(adapter, provider_retries=0), run_id)
     events = await world.store().events_after(run_id, 0)
@@ -128,7 +130,7 @@ async def test_runtime_boundary_and_usage_publication(
 ) -> None:
     run_id = await world.new_run()
     world.registry.register(replace(READ_FILE, name="kb.search"))
-    adapter = ScriptedAdapter([[USAGE, Finished(reason="stop")]])
+    adapter = ScriptedChatModel(turns=[[USAGE, Finished(reason="stop")]])
     queue = world.bus.subscribe(run_id)
     publish = world.bus.publish
 
@@ -143,7 +145,8 @@ async def test_runtime_boundary_and_usage_publication(
         Settings(data_dir=world.tmp_path, kb_dir=world.tmp_path, model_data_boundary="paid-api"),
         session_factory=world.factory,
         bus=world.bus,
-        adapter=adapter,
+        chat_model=adapter,
+        classify_error=classify_error,
         registry=world.registry,
         owner_id="worker",
         tool_names=tools,
@@ -157,13 +160,19 @@ async def test_runtime_boundary_and_usage_publication(
     assert row.cached_tokens == 5
 
 
-async def test_cancel_flag_keeps_final_usage_but_suppresses_text(world: World) -> None:
+async def test_cancel_keeps_usage_reported_before_it_but_suppresses_later_text(
+    world: World,
+) -> None:
     cancel = asyncio.Event()
+    sleeps = [0]
 
-    async def cancel_before_event(seconds: float) -> None:
-        cancel.set()
+    async def cancel_before_the_text(seconds: float) -> None:
+        sleeps[0] += 1
+        if sleeps[0] == 2:
+            cancel.set()
 
-    adapter = ScriptedAdapter([[TextDelta(text="ignored"), USAGE]], sleep=cancel_before_event)
+    turn: list[ModelEvent] = [USAGE, TextDelta(text="ignored")]
+    adapter = ScriptedChatModel(turns=[turn], sleep=cancel_before_the_text)
     run_id = await world.new_run()
     await execute(world, world.loop(adapter), run_id, cancel=cancel)
     events = await world.store().events_after(run_id, 0)

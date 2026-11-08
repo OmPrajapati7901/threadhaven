@@ -12,6 +12,9 @@ from threadhaven_contracts.runs import StepState
 from threadhaven_contracts.tools import ToolResult
 from threadhaven_core.interfaces.tools import ToolContext
 from threadhaven_core.loop.context import RunContext, Transcript
+from threadhaven_core.loop.graph import LoopState, transcript_of
+from threadhaven_core.loop.history import unanswered_calls
+from threadhaven_core.loop.messages import to_langchain
 from threadhaven_core.policy.decide import Decision, decide
 
 MAX_NAME_CHARS: Final = 64
@@ -21,6 +24,18 @@ MAX_SUMMARY_CHARS: Final = 200
 _SAFE_NAME: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 log = structlog.get_logger(__name__)
+
+
+async def tool_node(ctx: RunContext, state: LoopState) -> dict[str, Any]:
+    """The graph's tool node: exactly one unanswered call per run, so a re-run on resume repeats
+    at most that call. A cancel before it ends the run without calling the tool."""
+    if ctx.cancel.is_set():
+        return {"outcome": "cancelled"}
+    transcript = transcript_of(state)
+    call = unanswered_calls(transcript.messages)[0]  # route_next sends only an unanswered call
+    await tool_step(ctx, transcript, call)
+    sources = [source.model_dump(mode="json") for source in transcript.sources]
+    return {"messages": to_langchain(transcript.messages[-1:]), "sources": sources}
 
 
 async def tool_step(ctx: RunContext, transcript: Transcript, call: ToolCall) -> None:

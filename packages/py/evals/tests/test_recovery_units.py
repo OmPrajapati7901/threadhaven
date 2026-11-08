@@ -1,24 +1,24 @@
-"""Branch tests for the recovery adapter, the fake effect tool and the report helpers."""
+"""Branch tests for the recovery chat model, the fake effect tool and the report helpers."""
 
-import asyncio
 import uuid
 from pathlib import Path
 
+import pytest
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
+
 from threadhaven_contracts.model_io import (
-    ChatMessage,
     Finished,
     ModelEvent,
-    ModelRequest,
     ProviderError,
     TextDelta,
     ToolCall,
     ToolCallReady,
     Usage,
 )
-from threadhaven_core.interfaces import ModelAdapter
 from threadhaven_core.interfaces.tools import ToolContext
 from threadhaven_core.tools.registry import ToolRegistry
-from threadhaven_evals.recovery.adapter import RecoveryAdapter, turn_index
+from threadhaven_evals.recovery.adapter import RecoveryChatModel, turn_index
 from threadhaven_evals.recovery.effect_tool import (
     NAME,
     Effect,
@@ -32,7 +32,9 @@ from threadhaven_evals.recovery.harness import (
     SCRIPT,
     kill_offsets,
 )
-from threadhaven_providers.testing import Scenario, assert_adapter_contract
+from threadhaven_providers.errors import classify_error
+from threadhaven_providers.scripted_chat import ScriptedProviderError
+from threadhaven_providers.testing.chat_contract import Scenario, assert_chat_model_contract
 
 USAGE = Usage(input_tokens=1, output_tokens=1)
 
@@ -41,17 +43,27 @@ def turn(text: str) -> list[ModelEvent]:
     return [TextDelta(text=text), USAGE, Finished(reason="stop")]
 
 
-def request(assistant_messages: int) -> ModelRequest:
-    messages = [ChatMessage(role="user", content="q")]
-    messages += [ChatMessage(role="assistant", content="a")] * assistant_messages
-    return ModelRequest(model="m", messages=messages)
+def messages(assistant_messages: int) -> list[BaseMessage]:
+    history: list[BaseMessage] = [HumanMessage(content="q")]
+    return history + [AIMessage(content="a") for _ in range(assistant_messages)]
 
 
-async def collect(adapter: RecoveryAdapter, req: ModelRequest) -> list[ModelEvent]:
-    return [event async for event in adapter.stream(req)]
+async def collect(model: RecoveryChatModel, n: int) -> list[AIMessageChunk]:
+    chunks: list[AIMessageChunk] = []
+    async for chunk in model.astream(messages(n)):
+        assert isinstance(chunk, AIMessageChunk)
+        chunks.append(chunk)
+    return chunks
 
 
-def scripted(scenario: Scenario) -> ModelAdapter:
+def total(chunks: list[AIMessageChunk]) -> AIMessageChunk:
+    result = chunks[0]
+    for chunk in chunks[1:]:
+        result += chunk
+    return result
+
+
+def scripted(scenario: Scenario) -> BaseChatModel:
     match scenario:
         case "text":
             events: list[ModelEvent] = [TextDelta(text="Hello"), *turn(" world")]
@@ -62,32 +74,32 @@ def scripted(scenario: Scenario) -> ModelAdapter:
             events = [ProviderError(kind="rate_limit", retryable=True, message="429")]
         case "slow":
             ticks: list[ModelEvent] = [TextDelta(text=f"tick {i} ") for i in range(25)]
-            return RecoveryAdapter([[*ticks, USAGE, Finished(reason="stop")]], delay_s=0.2)
-    return RecoveryAdapter([events])
+            return RecoveryChatModel(turns=[[*ticks, USAGE, Finished(reason="stop")]], delay_s=0.2)
+    return RecoveryChatModel(turns=[events])
 
 
-async def test_recovery_adapter_passes_the_contract_suite() -> None:
-    await assert_adapter_contract(scripted)
+async def test_the_recovery_model_passes_the_chat_model_contract_suite() -> None:
+    await assert_chat_model_contract(scripted)
 
 
-async def test_the_turn_is_the_number_of_assistant_messages_in_the_request() -> None:
-    adapter = RecoveryAdapter([turn("zero"), turn("one"), turn("two")])
+async def test_the_turn_is_the_number_of_assistant_messages_in_the_call() -> None:
+    model = RecoveryChatModel(turns=[turn("zero"), turn("one"), turn("two")])
 
-    texts = [(await collect(adapter, request(n)))[0] for n in (2, 0, 1, 0)]
+    texts = [total(await collect(model, n)).text for n in (2, 0, 1, 0)]
 
-    assert texts == [TextDelta(text=t) for t in ("two", "zero", "one", "zero")]
-    assert turn_index(request(3)) == 3
+    assert texts == ["two", "zero", "one", "zero"]
+    assert turn_index(messages(3)) == 3
 
 
-async def test_a_request_past_the_script_gets_one_non_retryable_error() -> None:
-    adapter = RecoveryAdapter([turn("only")])
+async def test_a_call_past_the_script_raises_one_non_retryable_error() -> None:
+    model = RecoveryChatModel(turns=[turn("only")])
 
-    events = await collect(adapter, request(1))
+    with pytest.raises(ScriptedProviderError) as raised:
+        await collect(model, 1)
 
-    assert len(events) == 1
-    assert isinstance(events[0], ProviderError)
-    assert not events[0].retryable
-    assert events[0].kind == "invalid_request"
+    error = classify_error(raised.value)
+    assert error is not None
+    assert (error.kind, error.retryable) == ("invalid_request", False)
 
 
 async def test_the_delay_goes_through_the_injected_sleep_once_per_event() -> None:
@@ -96,44 +108,22 @@ async def test_the_delay_goes_through_the_injected_sleep_once_per_event() -> Non
     async def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    adapter = RecoveryAdapter([turn("a")], delay_s=0.5, sleep=fake_sleep)
-    await collect(adapter, request(0))
+    model = RecoveryChatModel(turns=[turn("a")], delay_s=0.5, sleep=fake_sleep)
+    await collect(model, 0)
 
     assert sleeps == [0.5, 0.5, 0.5]
 
 
-async def test_cancel_before_the_stream_starts_yields_usage_then_cancelled() -> None:
-    cancel = asyncio.Event()
-    cancel.set()
-
-    events = [e async for e in RecoveryAdapter([turn("a")]).stream(request(0), cancel=cancel)]
-
-    assert events == [Usage(input_tokens=0, output_tokens=0), Finished(reason="cancelled")]
-
-
-async def test_cancel_after_the_scripted_usage_adds_no_second_usage() -> None:
-    cancel = asyncio.Event()
-    stream = RecoveryAdapter([[USAGE, Finished(reason="stop")]]).stream(request(0), cancel=cancel)
-
-    events: list[ModelEvent] = [await anext(stream)]
-    cancel.set()
-    events.extend([event async for event in stream])
-
-    assert events == [USAGE, Finished(reason="cancelled")]
-
-
 async def test_the_fixture_calls_the_effect_twice_then_streams_the_answer() -> None:
-    adapter = RecoveryAdapter.from_json(SCRIPT)
+    model = RecoveryChatModel.from_json(SCRIPT)
 
-    first, second, answer = [await collect(adapter, request(n)) for n in range(3)]
+    first, second, answer = [await collect(model, n) for n in range(3)]
 
-    for n, events in enumerate((first, second), start=1):
-        assert isinstance(events[0], ToolCallReady)
-        assert events[0].call.name == NAME
-        assert events[0].call.id == f"effect_{n}"
-    deltas = [event for event in answer if isinstance(event, TextDelta)]
-    assert len(deltas) > 10
-    assert answer[-1] == Finished(reason="stop")
+    for n, chunks in enumerate((first, second), start=1):
+        (call,) = total(chunks).tool_calls
+        assert (call["name"], call["id"]) == (NAME, f"effect_{n}")
+    assert sum(bool(chunk.text) for chunk in answer) > 10
+    assert total(answer).response_metadata["finish_reason"] == "stop"
 
 
 def test_record_effect_logs_a_key_once_and_counts_each_repeat(tmp_path: Path) -> None:
