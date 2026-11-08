@@ -1,9 +1,16 @@
 """Budget enforcement independent of persistence and provider calls."""
 
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Sequence
+from typing import Any, Final
+
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from pydantic_core import to_json
 
 from threadhaven_contracts.budget import BudgetLimit, RunBudget
-from threadhaven_contracts.model_io import Usage
+from threadhaven_contracts.model_io import ToolSchema, Usage
+
+_ROLES: Final = {"human": "user", "ai": "assistant"}  # LangChain message type -> P0 role
 
 
 class BudgetExceeded(Exception):
@@ -57,3 +64,33 @@ class BudgetGuard:
     @property
     def tokens_remaining(self) -> int:
         return max(0, self._budget.max_total_tokens - self._tokens_used)
+
+
+def prompt_json(messages: Sequence[BaseMessage], tools: Sequence[ToolSchema]) -> str:
+    """The text the prompt estimate measures: byte for byte the JSON P0 and P1-02 measured
+    (``ModelRequest(...).model_dump_json(include={"messages", "tools"})``), rebuilt from
+    LangChain messages so the budget's behaviour does not move (owner decision, P1-03)."""
+    document = {
+        "messages": [_message_fields(message) for message in messages],
+        "tools": [tool.model_dump(mode="json") for tool in tools],
+    }
+    return to_json(document).decode()
+
+
+def _message_fields(message: BaseMessage) -> dict[str, Any]:
+    tool_calls: list[dict[str, str]] = []
+    if isinstance(message, AIMessage):
+        tool_calls = [
+            {"id": c["id"] or "", "name": c["name"], "arguments_json": json.dumps(c["args"])}
+            for c in message.tool_calls
+        ]
+        tool_calls += [
+            {"id": c["id"] or "", "name": c["name"] or "", "arguments_json": c["args"] or ""}
+            for c in message.invalid_tool_calls
+        ]
+    return {
+        "role": _ROLES.get(message.type, message.type),
+        "content": message.text,
+        "tool_call_id": message.tool_call_id if isinstance(message, ToolMessage) else None,
+        "tool_calls": tool_calls,
+    }

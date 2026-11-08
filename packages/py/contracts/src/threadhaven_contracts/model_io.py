@@ -1,4 +1,5 @@
-"""Model I/O contracts: the request every adapter accepts and the events every adapter streams."""
+"""Model I/O contracts: tool calls and schemas, and the scripted model events (ModelEvent). Core
+works on LangChain messages (P1-03); a request has no contract of its own any more."""
 
 from typing import Annotated, Any, Literal
 
@@ -13,25 +14,10 @@ class ToolCall(Contract):
     arguments_json: str  # raw JSON text exactly as the model produced it
 
 
-class ChatMessage(Contract):
-    role: Literal["system", "user", "assistant", "tool"]
-    content: str = ""
-    tool_call_id: str | None = None  # set on role="tool"
-    tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])  # set on role="assistant"
-
-
 class ToolSchema(Contract):
     name: str
     description: str
     parameters: dict[str, Any]  # JSON Schema object
-
-
-class ModelRequest(Contract):
-    model: str
-    messages: list[ChatMessage]
-    tools: list[ToolSchema] = Field(default_factory=list[ToolSchema])
-    max_output_tokens: int = 2048
-    temperature: float = 0.0
 
 
 class TextDelta(Contract):

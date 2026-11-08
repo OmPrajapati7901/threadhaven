@@ -12,6 +12,7 @@ dependencies = [
   "threadhaven-db",
   "langgraph>=1.2.17,<1.3",
   "langchain-core>=1.7,<2",
+  "langgraph-checkpoint-sqlite>=3.1.2,<3.2",
 ]
 
 [build-system]

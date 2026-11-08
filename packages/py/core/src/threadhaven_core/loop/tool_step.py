@@ -6,15 +6,15 @@ import uuid
 from typing import Any, Final, cast
 
 import structlog
+from langchain_core.messages import ToolMessage
+from langgraph.runtime import Runtime
 
 from threadhaven_contracts.model_io import ToolCall
 from threadhaven_contracts.runs import StepState
 from threadhaven_contracts.tools import ToolResult
 from threadhaven_core.interfaces.tools import ToolContext
-from threadhaven_core.loop.context import RunContext, Transcript
-from threadhaven_core.loop.graph import LoopState, transcript_of
-from threadhaven_core.loop.history import unanswered_calls
-from threadhaven_core.loop.messages import to_langchain
+from threadhaven_core.loop.context import RunContext, sources_of
+from threadhaven_core.loop.history import ToolTask
 from threadhaven_core.policy.decide import Decision, decide
 
 MAX_NAME_CHARS: Final = 64
@@ -26,38 +26,44 @@ _SAFE_NAME: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 log = structlog.get_logger(__name__)
 
 
-async def tool_node(ctx: RunContext, state: LoopState) -> dict[str, Any]:
-    """The graph's tool node: exactly one unanswered call per run, so a re-run on resume repeats
-    at most that call. A cancel before it ends the run without calling the tool."""
+async def tool_node(state: ToolTask, runtime: Runtime[RunContext]) -> dict[str, Any]:
+    """The graph's tool node: the one call it was sent (a Send per unanswered call), so a re-run
+    on resume repeats at most that call. A cancel before it ends the run without the tool."""
+    ctx = runtime.context
     if ctx.cancel.is_set():
         return {"outcome": "cancelled"}
-    transcript = transcript_of(state)
-    call = unanswered_calls(transcript.messages)[0]  # route_next sends only an unanswered call
-    await tool_step(ctx, transcript, call)
-    sources = [source.model_dump(mode="json") for source in transcript.sources]
-    return {"messages": to_langchain(transcript.messages[-1:]), "sources": sources}
+    call = ToolCall(id=state["id"], name=state["name"], arguments_json=state["arguments_json"])
+    result = await tool_step(ctx, call)
+    message = ToolMessage(content=result.content, tool_call_id=call.id)
+    return {"messages": [message], "sources": sources_of(result.data)}
 
 
-async def tool_step(ctx: RunContext, transcript: Transcript, call: ToolCall) -> None:
-    """Run one call through policy and the registry; its result joins the transcript."""
+async def tool_step(ctx: RunContext, call: ToolCall) -> ToolResult:
+    """Run one call through policy and the registry, as one step with its events."""
     step_id, _ = await ctx.store.start_step(ctx.run_id, "tool")
-    with structlog.contextvars.bound_contextvars(step_id=str(step_id)):
-        started_fields = {
-            "tool_call_id": call.id,
-            "tool": call.name[:MAX_NAME_CHARS],
-            "args_preview": args_preview(call.arguments_json),
-        }
-        await ctx.store.append(ctx.run_id, "tool.started", started_fields, step_id)
-        started = ctx.clock()
-        result = await _call(ctx, call, step_id)
-        duration_ms = round((ctx.clock() - started) * 1000)
-        log.info(
-            "tool.call", tool=call.name[:MAX_NAME_CHARS], ok=result.ok, duration_ms=duration_ms
-        )
-        completed = {"tool_call_id": call.id, "ok": result.ok, "summary": summary(result)}
-        await ctx.store.append(ctx.run_id, "tool.completed", completed, step_id)
-        transcript.add_tool_result(call, result)
-        await ctx.store.finish_step(step_id, StepState.SUCCEEDED, transcript.checkpoint())
+    try:
+        with structlog.contextvars.bound_contextvars(step_id=str(step_id)):
+            return await _run_step(ctx, call, step_id)
+    except Exception:  # a store write failed: the step must not stay running
+        await ctx.store.discard_step(step_id, "interrupted")
+        raise
+
+
+async def _run_step(ctx: RunContext, call: ToolCall, step_id: uuid.UUID) -> ToolResult:
+    started_fields = {
+        "tool_call_id": call.id,
+        "tool": call.name[:MAX_NAME_CHARS],
+        "args_preview": args_preview(call.arguments_json),
+    }
+    await ctx.store.append(ctx.run_id, "tool.started", started_fields, step_id)
+    started = ctx.clock()
+    result = await _call(ctx, call, step_id)
+    duration_ms = round((ctx.clock() - started) * 1000)
+    log.info("tool.call", tool=call.name[:MAX_NAME_CHARS], ok=result.ok, duration_ms=duration_ms)
+    completed = {"tool_call_id": call.id, "ok": result.ok, "summary": summary(result)}
+    await ctx.store.append(ctx.run_id, "tool.completed", completed, step_id)
+    await ctx.store.finish_step(step_id, StepState.SUCCEEDED, {"tool_call_id": call.id})
+    return result
 
 
 async def _call(ctx: RunContext, call: ToolCall, step_id: uuid.UUID) -> ToolResult:

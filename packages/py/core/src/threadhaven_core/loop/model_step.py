@@ -1,7 +1,7 @@
 """One model call as a step: the stream (model_stream), usage and the model.call log line.
 
 A retryable ProviderError discards the step and re-runs the call as a new step from the same
-transcript after a jittered backoff. message.delta events carry the streaming step's id as a
+messages after a jittered backoff. message.delta events carry the streaming step's id as a
 provisional message_id; message.completed carries the stored message's id (P0-20 groups deltas
 by step and drops the text of discarded steps). A failure classify_error does not know (or
 that classify_error itself raises on) is internal: only its type name reaches run_events.
@@ -10,19 +10,21 @@ that classify_error itself raises on) is internal: only its type name reaches ru
 import asyncio
 import random
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 import structlog
+from langchain_core.messages import AIMessage, AnyMessage
+from langgraph.runtime import Runtime
 
-from threadhaven_contracts.model_io import ModelRequest, ProviderError
+from threadhaven_contracts.model_io import ProviderError
 from threadhaven_contracts.runs import StepState
-from threadhaven_core.budget.guard import BudgetExceeded, estimate_tokens
+from threadhaven_core.budget.guard import BudgetExceeded, estimate_tokens, prompt_json
 from threadhaven_core.loop.coalesce import DeltaCoalescer
-from threadhaven_core.loop.context import RunContext, Transcript
-from threadhaven_core.loop.graph import LoopState, transcript_of
+from threadhaven_core.loop.context import RunContext
+from threadhaven_core.loop.graph import LoopState, model_turns
 from threadhaven_core.loop.history import InvalidHistory, validate_history
-from threadhaven_core.loop.messages import to_langchain
 from threadhaven_core.loop.model_stream import Turn, read_turn
 from threadhaven_core.loop.redact import redact_keys
 
@@ -37,6 +39,7 @@ log = structlog.get_logger(__name__)
 class ModelOutcome:
     status: Literal["ok", "cancelled", "failed", "budget"]
     step_id: uuid.UUID | None = None  # the step that produced the assistant message
+    message: AIMessage | None = None  # the reply, when status is "ok"
     error: ProviderError | None = None  # a provider failure; its message already redacted
     internal: str | None = None  # a failure classify_error does not know: its type name only
     exceeded: BudgetExceeded | None = None
@@ -47,17 +50,17 @@ def backoff_s(attempt: int) -> float:
     return BACKOFF_BASE_S * 2**attempt * jitter
 
 
-async def model_node(ctx: RunContext, state: LoopState) -> dict[str, Any]:
+async def model_node(state: LoopState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     """The graph's model node: one model step, its outcome as a state update."""
-    transcript = transcript_of(state)
+    messages = state["messages"]
     try:
-        validate_history(transcript.messages)
+        validate_history(messages)
     except InvalidHistory as error:
         return _failed("internal", str(error))
-    outcome = await model_step(ctx, transcript)
+    outcome = await model_step(runtime.context, messages)
     match outcome:
-        case ModelOutcome(status="ok", step_id=step_id):
-            return {"messages": to_langchain(transcript.messages[-1:]), "answer_step": str(step_id)}
+        case ModelOutcome(status="ok", step_id=step_id, message=AIMessage() as message):
+            return {"messages": [message], "answer_step": str(step_id)}
         case ModelOutcome(status="budget", exceeded=BudgetExceeded() as exceeded):
             fields = {"category": "budget", "message": str(exceeded), "limit": exceeded.limit}
             return {"outcome": "budget", "error": {**fields, "retryable": False}}
@@ -76,29 +79,28 @@ def _failed(category: str, message: str, *, retryable: bool = False) -> dict[str
     return {"outcome": "failed", "error": error}
 
 
-async def model_step(ctx: RunContext, transcript: Transcript) -> ModelOutcome:
-    """Call the model once (plus retries); on success the reply joins the transcript."""
+async def model_step(ctx: RunContext, messages: Sequence[AnyMessage]) -> ModelOutcome:
+    """Call the model once (plus retries); on success the outcome carries the reply."""
     for attempt in range(ctx.provider_retries + 1):
         if ctx.cancel.is_set():
             return ModelOutcome("cancelled")
         try:
             ctx.guard.check_before_call(
-                prompt_tokens=_prompt_tokens(ctx, transcript),
+                prompt_tokens=estimate_tokens(prompt_json(messages, ctx.tools)),
                 max_output_tokens=ctx.max_output_tokens,
-                steps_used=transcript.model_turns(),
+                steps_used=model_turns(messages),
             )
         except BudgetExceeded as exc:
             return ModelOutcome("budget", exceeded=exc)
         step_id, _ = await ctx.store.start_step(ctx.run_id, "model")
         with structlog.contextvars.bound_contextvars(step_id=str(step_id)):
-            turn = await _attempt(ctx, transcript, step_id)
+            turn = await _attempt(ctx, messages, step_id)
         if turn.cancelled:
             await ctx.store.discard_step(step_id, "interrupted")
             return ModelOutcome("cancelled")
         if turn.failure is None:
-            transcript.messages.append(turn.message())
-            await ctx.store.finish_step(step_id, StepState.SUCCEEDED, transcript.checkpoint())
-            return ModelOutcome("ok", step_id)
+            await ctx.store.finish_step(step_id, StepState.SUCCEEDED, {})
+            return ModelOutcome("ok", step_id, message=turn.message())
         if turn.error is None:
             await ctx.store.discard_step(step_id, "interrupted")
             return ModelOutcome("failed", internal=type(turn.failure).__name__)
@@ -107,12 +109,6 @@ async def model_step(ctx: RunContext, transcript: Transcript) -> ModelOutcome:
             return ModelOutcome("failed", error=turn.error)
         await _backoff(ctx, backoff_s(attempt))  # a cancel cuts it short; the next attempt sees it
     raise AssertionError("unreachable: the last attempt returns")  # pragma: no cover
-
-
-def _prompt_tokens(ctx: RunContext, transcript: Transcript) -> int:
-    """The P0 estimate: the request's messages and tools as JSON."""
-    request = ModelRequest(model=ctx.model, messages=list(transcript.messages), tools=ctx.tools)
-    return estimate_tokens(request.model_dump_json(include={"messages", "tools"}))
 
 
 async def _backoff(ctx: RunContext, delay_s: float) -> None:
@@ -127,18 +123,18 @@ async def _backoff(ctx: RunContext, delay_s: float) -> None:
         await asyncio.gather(sleeper, canceller, return_exceptions=True)
 
 
-async def _attempt(ctx: RunContext, transcript: Transcript, step_id: uuid.UUID) -> Turn:
+async def _attempt(ctx: RunContext, messages: Sequence[AnyMessage], step_id: uuid.UUID) -> Turn:
     """One streamed call, then its classification, log line and usage. Any other error (a store
     write failing) discards the step before it propagates; a crash leaves the step to the next
     start's discard_unfinished_steps."""
     try:
-        return await _call(ctx, transcript, step_id)
+        return await _call(ctx, messages, step_id)
     except Exception:
         await ctx.store.discard_step(step_id, "interrupted")
         raise
 
 
-async def _call(ctx: RunContext, transcript: Transcript, step_id: uuid.UUID) -> Turn:
+async def _call(ctx: RunContext, messages: Sequence[AnyMessage], step_id: uuid.UUID) -> Turn:
     async def flush(text: str) -> None:
         fields = {"message_id": step_id, "text": text}
         await ctx.store.append(ctx.run_id, "message.delta", fields, step_id)
@@ -146,7 +142,7 @@ async def _call(ctx: RunContext, transcript: Transcript, step_id: uuid.UUID) -> 
     started = ctx.clock()
     tools = [{"type": "function", "function": tool.model_dump(mode="json")} for tool in ctx.tools]
     bound = ctx.chat_model.bind_tools(tools, max_tokens=ctx.max_output_tokens)
-    stream = bound.astream(to_langchain(transcript.messages))
+    stream = bound.astream(list(messages))
     turn = await read_turn(stream, ctx.cancel, DeltaCoalescer(flush, clock=ctx.clock))
     if turn.failure is not None:
         turn.error = _classify(ctx, turn.failure)
@@ -196,5 +192,5 @@ def _log_call(ctx: RunContext, turn: Turn, *, latency_ms: int) -> None:
         latency_ms=latency_ms,
         finish_reason=turn.finish_reason(),
         error_kind=error_kind,
-        tool_calls=len(turn.message().tool_calls) if turn.total else 0,
+        tool_calls=turn.call_count(),
     )

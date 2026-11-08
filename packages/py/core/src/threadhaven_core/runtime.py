@@ -5,9 +5,11 @@ classify_error, registry and tools."""
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_core.interfaces.model import ClassifyError
@@ -36,6 +38,7 @@ def assemble(
     classify_error: ClassifyError,
     registry: ToolRegistry,
     owner_id: str,
+    checkpointer: BaseCheckpointSaver[Any],
     callbacks: Sequence[BaseCallbackHandler] = (),
     tool_names: tuple[str, ...] | None = None,
 ) -> Runtime:
@@ -58,6 +61,7 @@ def assemble(
         store_for=store_for,
         config=config,
         workspace_dir=settings.kb_dir,
+        checkpointer=checkpointer,
         callbacks=callbacks,
     )
     supervisor = RunSupervisor(

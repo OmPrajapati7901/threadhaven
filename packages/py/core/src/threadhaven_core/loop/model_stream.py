@@ -13,11 +13,10 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 import structlog
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
 
-from threadhaven_contracts.model_io import ChatMessage, ProviderError, Usage
+from threadhaven_contracts.model_io import ProviderError, Usage
 from threadhaven_core.loop.coalesce import DeltaCoalescer
-from threadhaven_core.loop.messages import from_langchain
 
 UNWIND_GRACE_S: Final = 1.0  # how long a cancelled stream may take to unwind before we move on
 
@@ -41,10 +40,19 @@ class Turn:
     def add(self, chunk: AIMessageChunk) -> None:
         self.total = chunk if self.total is None else self.total + chunk
 
-    def message(self) -> ChatMessage:
+    def message(self) -> AIMessage:
+        """The reply as one AIMessage (content blocks, tool calls and metadata kept)."""
         if self.total is None:
-            return ChatMessage(role="assistant")
-        return from_langchain([self.total])[0]
+            return AIMessage(content="")
+        message = message_chunk_to_message(self.total)
+        if not isinstance(message, AIMessage):  # pragma: no cover - an AIMessageChunk always is
+            raise TypeError(f"aggregated {type(message).__name__}, not an AIMessage")
+        return message
+
+    def call_count(self) -> int:
+        if self.total is None:
+            return 0
+        return len(self.total.tool_calls) + len(self.total.invalid_tool_calls)
 
     def usage(self) -> Usage | None:
         if self.total is None or self.total.usage_metadata is None:

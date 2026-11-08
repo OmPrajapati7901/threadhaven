@@ -34,3 +34,9 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "[::1]", "test"]
     lease_seconds: int = 30  # a run's lease lasts this long without a heartbeat
     heartbeat_seconds: int = 5  # the supervisor extends each lease this often
+    # LangGraph's checkpointer file (ADR-0005); None means data_dir / "graph.sqlite".
+    graph_db_path: Path | None = None
+
+    def graph_db(self) -> Path:
+        """The file LangGraph's checkpointer uses, apart from the app database (ADR-0005)."""
+        return self.graph_db_path or self.data_dir / "graph.sqlite"
