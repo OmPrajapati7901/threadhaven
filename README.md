@@ -51,6 +51,21 @@ For local development the API also reads a git-ignored `.env` in the directory i
 Keychain): `THREADHAVEN_MODEL_API_KEY` for the model provider (unset means a local endpoint) and
 `THREADHAVEN_LANGFUSE_PUBLIC_KEY` / `THREADHAVEN_LANGFUSE_SECRET_KEY` for tracing.
 
+### Local Langfuse
+
+Traces can stay on this Mac in a self-hosted Langfuse defined in `infra/langfuse/` (seven
+containers, about 3–5 GB of RAM while running, so start it only when you want traces):
+
+1. Start Docker Desktop, then `just langfuse-up` (the first start takes a few minutes).
+2. Copy the "Local Langfuse" lines from `.env.example` into `.env`, then `just dev`.
+3. Open http://localhost:3000 and log in as `owner@threadhaven.local` / `threadhaven-local-1`; the
+   `threadhaven` project holds the traces, one session per conversation.
+4. `just langfuse-down` stops it and keeps the traces. To delete them too:
+   `docker compose -f infra/langfuse/docker-compose.yml down -v`.
+
+The passwords and keys in that stack are fixed, public, local-only values; it listens on
+`127.0.0.1` only (web on 3000, MinIO on 9190).
+
 ## Layout
 
 ```text
