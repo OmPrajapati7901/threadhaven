@@ -116,7 +116,8 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             guard = BudgetGuard(
                 budget, clock=self._clock, started_at=self._clock(), tokens_used=used
             )
-            config = self._run_config(workspace_id, run_id)
+            conversation_id = await store.conversation_id(run_id)
+            config = self._run_config(workspace_id, run_id, conversation_id)
             start = await self._start_state(store, run_id, config)
             ctx = self._context(store, run_id, cancel, guard)
             await self._graph.ainvoke(start, config, context=ctx, durability="sync")
@@ -148,11 +149,18 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
         log.info("loop.resumed", next=list(snapshot.next))
         return None
 
-    def _run_config(self, workspace_id: uuid.UUID, run_id: uuid.UUID) -> RunnableConfig:
+    def _run_config(
+        self, workspace_id: uuid.UUID, run_id: uuid.UUID, conversation_id: uuid.UUID
+    ) -> RunnableConfig:
         return {
             "configurable": {"thread_id": str(run_id)},
             "callbacks": self._callbacks,
-            "metadata": {"run_id": str(run_id), "workspace_id": str(workspace_id)},
+            "metadata": {
+                "run_id": str(run_id),
+                "workspace_id": str(workspace_id),
+                "conversation_id": str(conversation_id),
+                "langfuse_session_id": str(conversation_id),
+            },
             "recursion_limit": GRAPH_STEPS_PER_TURN * self._config.max_steps + 8,
         }
 
