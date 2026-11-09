@@ -65,7 +65,7 @@ SEARCH = calls(("c1", "kb.search", '{"query": "lease renewal"}'))
 async def run(
     make_loop: MakeLoop, scope: Scope, run_id: uuid.UUID, model: ScriptedChatModel, **kw: object
 ) -> None:
-    await make_loop(model, **kw).execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
+    await make_loop(model, **kw).execute(scope[0], run_id, cancel=asyncio.Event())
 
 
 def of_type[T](events: Sequence[RunEvent], kind: type[T]) -> list[T]:

@@ -1,10 +1,11 @@
 """The agent loop: a LangGraph StateGraph of model and tool steps until an answer, a failure or a
 cancel (ADR-0005).
 
-It opens no session itself; every write goes through RunStore. A start, fresh or resumed, first
-discards unfinished steps, so text from an interrupted step is dropped by clients, and continues
-from the transcript in the last checkpoint. The answer, message.completed and the terminal state
-commit together (RunStore.complete_run), so a crash never saves an answer twice.
+It opens no session itself; every write goes through RunStore. The graph is compiled once, with
+LangGraph's checkpointer, and each run is a thread (its run id). A start, fresh or resumed, first
+discards unfinished steps, so text from an interrupted step is dropped by clients; a run with a
+stored graph state continues from it, otherwise it starts from the conversation's history. The
+answer, message.completed and the terminal state commit together (RunStore.complete_run).
 """
 
 # pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
@@ -13,44 +14,56 @@ commit together (RunStore.complete_run), so a crash never saves an answer twice.
 import asyncio
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, cast
 
 import structlog
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
-from langgraph.errors import GraphRecursionError
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from threadhaven_contracts.budget import ConnectionLabel
-from threadhaven_contracts.model_io import ChatMessage
 from threadhaven_contracts.runs import RunState
-from threadhaven_core.budget.guard import BudgetExceeded, BudgetGuard
+from threadhaven_core.budget.guard import BudgetGuard
+from threadhaven_core.interfaces.executor import UnsupportedCheckpoint
 from threadhaven_core.interfaces.model import ClassifyError
-from threadhaven_core.loop.context import RunContext, Transcript
-from threadhaven_core.loop.graph import LoopState, Nodes, build_graph, initial_state, transcript_of
+from threadhaven_core.loop import terminals
+from threadhaven_core.loop.context import RunContext
+from threadhaven_core.loop.graph import (
+    GRAPH_STATE_VERSION,
+    LoopState,
+    Nodes,
+    build_graph,
+    initial_state,
+)
 from threadhaven_core.loop.model_step import model_node
 from threadhaven_core.loop.prompts import SYSTEM_PROMPT
+from threadhaven_core.loop.terminals import BUDGET_TEXT as BUDGET_TEXT
+from threadhaven_core.loop.terminals import MAX_STEPS_TEXT as MAX_STEPS_TEXT
 from threadhaven_core.loop.tool_step import tool_node
-from threadhaven_core.runs.store import Checkpoint, RunStore
+from threadhaven_core.runs.store import RunStore
 from threadhaven_core.tools.registry import ToolRegistry
 
 log = structlog.get_logger(__name__)
 
-MAX_STEPS_TEXT: Final = (
-    "I stopped before finishing: this question needed more steps than I may take."
+# Graph steps per model turn the recursion limit allows: the model, the tool step (every
+# parallel call of the turn shares it), the join, and one spare. RemainingSteps stops the run
+# before the limit; max_steps bounds the turns.
+GRAPH_STEPS_PER_TURN: Final = 4
+
+NODES: Final = Nodes(
+    model=model_node,
+    tool=tool_node,
+    finish=terminals.finish,
+    stop_max_steps=terminals.stop_max_steps,
+    stop_budget=terminals.stop_budget,
+    stop_step_limit=terminals.stop_step_limit,
+    fail=terminals.fail,
 )
-
-BUDGET_TEXT: Final = "I stopped before finishing: this run reached its budget."
-
-type Category = Literal["provider", "internal"]
-
-# Graph steps per model turn that the recursion limit allows: the turn, one tool node per
-# parallel call and the routes between. max_steps bounds model turns, not calls per turn, so
-# the limit is a backstop; reaching it fails the run with an error event (never silently).
-GRAPH_STEPS_PER_TURN: Final = 32
 
 
 @dataclass(frozen=True)
@@ -73,6 +86,7 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
         store_for: Callable[[uuid.UUID], RunStore],
         config: LoopConfig,
         workspace_dir: Path,
+        checkpointer: BaseCheckpointSaver[Any],
         callbacks: Sequence[BaseCallbackHandler] = (),
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -86,14 +100,11 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
         self._callbacks = list(callbacks)
         self._clock = clock
         self._sleep = sleep
+        graph = build_graph(NODES, max_steps=config.max_steps)
+        self._graph = graph.compile(checkpointer=checkpointer)
 
     async def execute(
-        self,
-        workspace_id: uuid.UUID,
-        run_id: uuid.UUID,
-        *,
-        resume: Checkpoint | None,
-        cancel: asyncio.Event,
+        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, cancel: asyncio.Event
     ) -> None:
         store = self._store_for(workspace_id)
         with structlog.contextvars.bound_contextvars(run_id=str(run_id)):
@@ -105,27 +116,10 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             guard = BudgetGuard(
                 budget, clock=self._clock, started_at=self._clock(), tokens_used=used
             )
-            if resume is not None:
-                transcript = Transcript.from_checkpoint(resume.data)
-            else:
-                history = await store.load_history(run_id)
-                transcript = Transcript(
-                    [ChatMessage(role="system", content=SYSTEM_PROMPT), *history]
-                )
+            config = self._run_config(workspace_id, run_id)
+            start = await self._start_state(store, run_id, config)
             ctx = self._context(store, run_id, cancel, guard)
-            max_steps = self._config.max_steps
-            graph = build_graph(self._nodes(ctx), max_steps=max_steps).compile()
-            limit = GRAPH_STEPS_PER_TURN * max_steps + 8
-            config: RunnableConfig = {
-                "callbacks": self._callbacks,
-                "metadata": {"run_id": str(run_id), "workspace_id": str(workspace_id)},
-                "recursion_limit": limit,
-            }
-            try:
-                await graph.ainvoke(initial_state(transcript), config)
-            except GraphRecursionError:
-                message = f"the run passed its graph step limit ({limit})"
-                await self._fail(ctx, "internal", message, retryable=False)
+            await self._graph.ainvoke(start, config, context=ctx, durability="sync")
 
     async def _start(self, store: RunStore, run_id: uuid.UUID) -> bool:
         """Move a queued run to running; a running run (resumed after a crash) continues."""
@@ -137,6 +131,30 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             return True
         log.info("loop.not_started", state=state.value)
         return False
+
+    async def _start_state(
+        self, store: RunStore, run_id: uuid.UUID, config: RunnableConfig
+    ) -> LoopState | None:
+        """None resumes the stored graph state; a run without one starts from its history."""
+        snapshot = await self._graph.aget_state(config)
+        if snapshot.created_at is None:  # no checkpoint for this run yet (not "an empty one")
+            history = await store.load_history(run_id)
+            return initial_state([SystemMessage(content=SYSTEM_PROMPT), *history])
+        version: object = snapshot.values.get("v")
+        if version != GRAPH_STATE_VERSION:
+            raise UnsupportedCheckpoint(f"graph state v{version!r} is not v{GRAPH_STATE_VERSION}")
+        if not restored(snapshot.values):
+            raise UnsupportedCheckpoint("the stored graph state holds types this app cannot read")
+        log.info("loop.resumed", next=list(snapshot.next))
+        return None
+
+    def _run_config(self, workspace_id: uuid.UUID, run_id: uuid.UUID) -> RunnableConfig:
+        return {
+            "configurable": {"thread_id": str(run_id)},
+            "callbacks": self._callbacks,
+            "metadata": {"run_id": str(run_id), "workspace_id": str(workspace_id)},
+            "recursion_limit": GRAPH_STEPS_PER_TURN * self._config.max_steps + 8,
+        }
 
     def _context(
         self, store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event, guard: BudgetGuard
@@ -153,117 +171,22 @@ class AgentLoop:  # implements RunExecutor; coordinates the phase modules, opens
             model=self._config.model,
             tools=self._registry.schemas(self._config.tool_names),
             max_output_tokens=self._config.max_output_tokens,
+            max_steps=self._config.max_steps,
             provider_retries=self._config.provider_retries,
             workspace_dir=self._workspace_dir,
             clock=self._clock,
             sleep=self._sleep,
         )
 
-    def _nodes(self, ctx: RunContext) -> Nodes:
-        """One unit of work per node; terminal nodes are P0's terminal writes, unchanged. Nodes
-        are coroutine functions: LangGraph runs a plain callable as a sync node."""
 
-        async def model(state: LoopState) -> dict[str, Any]:
-            return await model_node(ctx, state)
-
-        async def tool(state: LoopState) -> dict[str, Any]:
-            return await tool_node(ctx, state)
-
-        async def finish(state: LoopState) -> dict[str, Any]:
-            if not ctx.cancel.is_set():
-                step = state["answer_step"]
-                answer_step = uuid.UUID(step) if step else None
-                await self._finish(ctx, transcript_of(state), answer_step)
-            return {}
-
-        async def stop_max_steps(state: LoopState) -> dict[str, Any]:
-            if not ctx.cancel.is_set():
-                await self._stop_at_max_steps(ctx, transcript_of(state))
-            return {}
-
-        async def stop_budget(state: LoopState) -> dict[str, Any]:
-            if not ctx.cancel.is_set():
-                error = terminal_error(state, "budget")
-                exceeded = BudgetExceeded(error["limit"], error["message"])
-                await self._stop_at_budget(ctx, transcript_of(state), exceeded)
-            return {}
-
-        async def fail(state: LoopState) -> dict[str, Any]:
-            if not ctx.cancel.is_set():
-                error = terminal_error(state, "provider", "internal")
-                await self._fail(ctx, error["category"], error["message"], error["retryable"])
-            return {}
-
-        return Nodes(
-            model=model,
-            tool=tool,
-            finish=finish,
-            stop_max_steps=stop_max_steps,
-            stop_budget=stop_budget,
-            fail=fail,
-        )
-
-    async def _finish(
-        self,
-        ctx: RunContext,
-        transcript: Transcript,
-        step_id: uuid.UUID | None,
-        answer: str | None = None,
-    ) -> None:
-        if answer is None:
-            answer = next(m.content for m in reversed(transcript.messages) if m.role == "assistant")
-        citations = transcript.citations(answer)
-        await ctx.store.complete_run(
-            ctx.run_id,
-            text=answer,
-            citations=citations,
-            outcome="completed" if citations else "completed_with_warnings",
-            step_id=step_id,
-        )
-
-    async def _stop_at_max_steps(self, ctx: RunContext, transcript: Transcript) -> None:
-        """Card rule 7: max_steps finishes the run like an answer (completed_with_warnings
-        unless the partial text cites a file), with an error event naming the limit. The saved
-        text is the last assistant text, or a fixed note when the model only called tools."""
-        limit = self._config.max_steps
-        log.warning("loop.max_steps", max_steps=limit)
-        message = f"max_steps ({limit}) reached before a final answer"
-        await ctx.store.append(
-            ctx.run_id, "error", {"category": "budget", "message": message, "retryable": False}
-        )
-        partial = next(m.content for m in reversed(transcript.messages) if m.role == "assistant")
-        await self._finish(ctx, transcript, None, partial.strip() or MAX_STEPS_TEXT)
-
-    async def _stop_at_budget(
-        self, ctx: RunContext, transcript: Transcript, exceeded: BudgetExceeded
-    ) -> None:
-        log.warning("loop.budget", limit=exceeded.limit)
-        fields = {"category": "budget", "message": str(exceeded), "retryable": False}
-        await ctx.store.append(ctx.run_id, "error", fields)
-        partial = next(
-            (m.content for m in reversed(transcript.messages) if m.role == "assistant"), ""
-        )
-        partial = partial.strip() or BUDGET_TEXT
-        await ctx.store.complete_run(
-            ctx.run_id,
-            text=partial,
-            citations=transcript.citations(partial),
-            outcome="failed",
-            step_id=None,
-        )
-
-    async def _fail(
-        self, ctx: RunContext, category: Category, message: str, retryable: bool
-    ) -> None:
-        fields = {"category": category, "message": message, "retryable": retryable}
-        await ctx.store.append(ctx.run_id, "error", fields)
-        await ctx.store.transition(ctx.run_id, RunState.FAILED, reason=f"{category}_error")
-        log.warning("loop.failed", category=category)
-
-
-def terminal_error(state: LoopState, *categories: str) -> dict[str, Any]:
-    """The error a model node set for a terminal node; a missing or foreign one is a bug."""
-    error = state["error"]
-    if error is None or error.get("category") not in categories:
-        raise AssertionError(f"terminal node reached with error {error!r}")
-    return error
+def restored(values: Mapping[str, Any]) -> bool:
+    """The strict serializer turns a type it may not load into a plain dict and only logs a
+    warning (langgraph-checkpoint 4.3), so check the loaded state has the shapes we wrote."""
+    messages: object = values.get("messages")
+    sources: object = values.get("sources")
+    if not isinstance(messages, list) or not isinstance(sources, list):
+        return False
+    return all(isinstance(m, BaseMessage) for m in cast(list[object], messages)) and all(
+        isinstance(s, dict) and isinstance(cast(dict[str, object], s).get("file"), str)
+        for s in cast(list[object], sources)
+    )

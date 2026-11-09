@@ -1,12 +1,13 @@
-"""Branch tests for the P1-02 loop paths the locked tests do not reach: the graph step limit, a
-classifier that raises, a store failure mid-stream, a cancel before a tool node, invalid calls
-in the routes, terminal_error and redact_keys."""
+"""Branch tests for the loop paths the locked tests do not reach: many parallel calls fit the
+step limit, a classifier that raises, a store failure mid-stream, a cancel before a tool node,
+terminal_error and redact_keys. P1-03: graph states are seeded through the checkpointer."""
 
 import asyncio
 from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages.tool import tool_call
 
 from packages.py.core.tests.test_loop_runs_extra import ANSWER, World, execute
 from packages.py.core.tests.test_loop_runs_extra import world as world
@@ -20,10 +21,11 @@ from threadhaven_contracts.model_io import (
     Usage,
 )
 from threadhaven_contracts.runs import RunState
-from threadhaven_core.loop.agent import GRAPH_STEPS_PER_TURN, AgentLoop, LoopConfig, terminal_error
-from threadhaven_core.loop.graph import GRAPH_STATE_VERSION, LoopState, route_next
+from threadhaven_core.loop.agent import AgentLoop, LoopConfig
+from threadhaven_core.loop.graph import LoopState, initial_state
 from threadhaven_core.loop.redact import redact_keys
-from threadhaven_core.runs.store import Checkpoint, RunStore
+from threadhaven_core.loop.terminals import terminal_error
+from threadhaven_core.runs.store import RunStore
 from threadhaven_providers.scripted_chat import ScriptedChatModel
 
 USAGE = Usage(input_tokens=1, output_tokens=1)
@@ -44,19 +46,16 @@ async def errors(world: World, run_id: Any) -> list[tuple[str, str]]:  # noqa: A
     return [(e.category, e.message) for e in events if isinstance(e, ErrorEvent)]
 
 
-async def test_passing_the_graph_step_limit_fails_the_run_with_an_error_event(
-    world: World,
-) -> None:
+async def test_forty_parallel_calls_in_a_turn_fit_the_graph_step_limit(world: World) -> None:
     run_id = await world.new_run()
-    limit = GRAPH_STEPS_PER_TURN * 2 + 8  # max_steps=2
-    model = ScriptedChatModel(turns=[read_calls(limit + 1), ANSWER])  # one tool node per call
+    model = ScriptedChatModel(turns=[read_calls(40), ANSWER])  # the calls share one graph step
 
     await execute(world, world.loop(model, max_steps=2), run_id)
 
-    assert await errors(world, run_id) == [
-        ("internal", f"the run passed its graph step limit ({limit})")
-    ]
-    assert await world.store().get_state(run_id) is RunState.FAILED
+    assert await errors(world, run_id) == []
+    started = [e for e in await world.store().events_after(run_id, 0) if isinstance(e, ToolStarted)]
+    assert len(started) == 40
+    assert await world.store().get_state(run_id) is RunState.COMPLETED_WITH_WARNINGS
 
 
 async def test_a_classifier_that_raises_fails_the_run_as_internal(world: World) -> None:
@@ -72,6 +71,7 @@ async def test_a_classifier_that_raises_fails_the_run_as_internal(world: World) 
         store_for=lambda _: world.store(),
         config=LoopConfig(model="m", tool_names=("workspace.read_file",)),
         workspace_dir=world.tmp_path,
+        checkpointer=world.checkpointer,
     )
 
     await execute(world, loop, run_id)
@@ -102,42 +102,20 @@ async def test_a_store_failure_mid_stream_discards_the_step_and_propagates(
 async def test_a_cancel_before_a_tool_node_runs_no_tool(world: World) -> None:
     run_id = await world.new_run()
     await world.store().transition(run_id, RunState.RUNNING)
-    call = {"id": "c1", "name": "workspace.read_file", "arguments_json": '{"path": "a"}'}
-    messages = [
-        {"role": "user", "content": "Question?"},
-        {"role": "assistant", "content": "", "tool_calls": [call]},
-    ]
-    resume = Checkpoint(step_idx=1, data={"messages": messages, "sources": []})
+    call = tool_call(name="workspace.read_file", args={"path": "a"}, id="c1")
+    await world.seed(run_id, [HumanMessage(content="Question?"), AIMessage("", tool_calls=[call])])
     cancel = asyncio.Event()
     cancel.set()
 
-    await execute(
-        world, world.loop(ScriptedChatModel(turns=[])), run_id, resume=resume, cancel=cancel
-    )
+    await execute(world, world.loop(ScriptedChatModel(turns=[])), run_id, cancel=cancel)
 
     events = await world.store().events_after(run_id, 0)
     assert [e for e in events if isinstance(e, ToolStarted)] == []
     assert await world.store().get_state(run_id) is RunState.RUNNING  # the supervisor settles
 
 
-def state_with(*messages: Any, error: dict[str, Any] | None = None) -> LoopState:  # noqa: ANN401
-    return {
-        "v": GRAPH_STATE_VERSION,
-        "messages": list(messages),
-        "sources": [],
-        "answer_step": None,
-        "outcome": None,
-        "error": error,
-    }
-
-
-def test_an_invalid_call_is_still_an_unanswered_call() -> None:
-    broken = AIMessage(
-        content="",
-        invalid_tool_calls=[{"id": "c1", "name": "kb.search", "args": "{", "error": None}],
-    )
-
-    assert route_next(state_with(HumanMessage(content="q"), broken), max_steps=8) == "tool"
+def state_with(error: dict[str, Any] | None) -> LoopState:
+    return {**initial_state([HumanMessage(content="q")]), "error": error}
 
 
 @pytest.mark.parametrize(

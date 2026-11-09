@@ -113,7 +113,7 @@ async def test_a_handler_sees_every_model_call_with_the_run_metadata(
     recorder = Recorder()
     loop = make_loop(ScriptedChatModel(turns=TURNS), callbacks=[recorder])
 
-    await loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
+    await loop.execute(scope[0], run_id, cancel=asyncio.Event())
 
     assert await store.get_state(run_id) is RunState.COMPLETED
     assert len(recorder.started) == 2
@@ -136,7 +136,7 @@ async def test_a_handler_that_raises_is_logged_and_the_run_completes(
     loop = make_loop(ScriptedChatModel(turns=TURNS), callbacks=[raiser])
 
     with caplog.at_level(logging.WARNING):
-        await loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
+        await loop.execute(scope[0], run_id, cancel=asyncio.Event())
 
     assert len(raiser.started) == 2  # the handler was called, and raised, on both calls
     assert await store.get_state(run_id) is RunState.COMPLETED

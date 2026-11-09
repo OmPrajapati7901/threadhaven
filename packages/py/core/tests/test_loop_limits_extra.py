@@ -28,6 +28,7 @@ from threadhaven_contracts.runs import RunState
 from threadhaven_contracts.tools import EffectClass, ToolResult
 from threadhaven_core.interfaces.tools import ToolContext, ToolDefinition
 from threadhaven_core.loop.agent import MAX_STEPS_TEXT, AgentLoop, LoopConfig
+from threadhaven_core.loop.checkpoints import open_checkpointer
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.tools.registry import ToolRegistry
@@ -88,16 +89,18 @@ class Env:
         async with scoped_session(self.factory, self.workspace_id, write=True) as session:
             await MessageRepo(session).append(self.conversation_id, "user", "Question?")
         run_id = await self.store().create_run(self.conversation_id, {})
-        loop = AgentLoop(
-            chat_model=adapter,
-            classify_error=classify_error,
-            registry=self.registry,
-            store_for=lambda _: self.store(),
-            config=LoopConfig(model="m", tool_names=("workspace.read_file",), **config),
-            workspace_dir=self.tmp_path,
-            sleep=sleep,
-        )
-        await loop.execute(self.workspace_id, run_id, resume=None, cancel=self.cancel)
+        async with open_checkpointer(self.tmp_path / "graph.sqlite") as checkpointer:
+            loop = AgentLoop(
+                chat_model=adapter,
+                classify_error=classify_error,
+                registry=self.registry,
+                store_for=lambda _: self.store(),
+                config=LoopConfig(model="m", tool_names=("workspace.read_file",), **config),
+                workspace_dir=self.tmp_path,
+                checkpointer=checkpointer,
+                sleep=sleep,
+            )
+            await loop.execute(self.workspace_id, run_id, cancel=self.cancel)
         return run_id
 
     async def answers(self, run_id: uuid.UUID) -> list[str]:

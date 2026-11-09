@@ -17,13 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import LogCapture
 from structlog.typing import EventDict
 
-from threadhaven_contracts.runs import RunState, StepState
+from threadhaven_contracts.runs import RunState
+from threadhaven_core.interfaces.executor import UnsupportedCheckpoint
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.leases import Leases
 from threadhaven_core.runs.store import RunNotFound, RunStore
 from threadhaven_core.runs.supervisor import RunSupervisor
 from threadhaven_db.engine import create_engine, database_url
-from threadhaven_db.models import Conversation, Run, Step, User, Workspace
+from threadhaven_db.models import Conversation, Run, User, Workspace
 from threadhaven_db.scoping import scoped_session
 
 DB_PACKAGE = Path(__file__).resolve().parents[2] / "db"
@@ -49,7 +50,7 @@ class Executor:
         self._store_for, self._behaviour = store_for, behaviour
 
     async def execute(
-        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, resume: object, cancel: asyncio.Event
+        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, cancel: asyncio.Event
     ) -> None:
         self.started.set()
         try:
@@ -249,21 +250,20 @@ async def test_recover_skips_runs_it_cannot_acquire(
     assert [line["run_id"] for line in env.events("run.recover_failed")] == [str(missing)]
 
 
-async def test_recover_fails_a_run_whose_checkpoint_it_cannot_read(env: Env) -> None:
-    supervisor, executor = env.supervisor()
+async def test_recover_fails_a_run_whose_stored_state_the_executor_cannot_read(env: Env) -> None:
+    async def refuse(store: RunStore, run_id: uuid.UUID, cancel: asyncio.Event) -> None:
+        raise UnsupportedCheckpoint("graph state v99 is not v1")  # P1-03: the executor's check
+
+    supervisor, executor = env.supervisor(refuse)
     run_id = await env.run(RunState.RUNNING)
-    step_id, _ = await env.store().start_step(run_id, "model")
-    await env.store().finish_step(step_id, StepState.SUCCEEDED, {})
-    async with scoped_session(env.factory, env.workspace, write=True) as session:
-        await session.execute(update(Step).where(Step.id == step_id).values(checkpoint={"v": 99}))
-
     assert await supervisor.recover() == [run_id]
-
     await env.until_logged("run.resume_failed")
     await env.until_released(run_id)
     assert await env.store().get_state(run_id) is RunState.FAILED
-    assert [line["run_id"] for line in env.events("run.resumed")] == [str(run_id)]
-    assert not executor.started.is_set()
+    assert executor.started.is_set()
+    events = await env.store().events_after(run_id, 0)
+    reasons = [getattr(e, "reason", None) for e in events if e.type == "run.state_changed"]
+    assert reasons[-1] == "unsupported_checkpoint"
 
 
 async def test_a_failed_settle_and_release_are_logged(

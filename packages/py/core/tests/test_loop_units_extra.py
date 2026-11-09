@@ -1,11 +1,15 @@
-"""Extra tests for P0-18 helpers: argument previews, summaries, sources, citations, backoff."""
+"""Extra tests for P0-18 helpers: argument previews, summaries, sources, citations, backoff.
+P1-03: sources are FileCitation dumps in the graph state, merged by the add_sources reducer."""
 
 import json
 
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages.tool import tool_call
+
 from threadhaven_contracts.events import FileCitation
-from threadhaven_contracts.model_io import ChatMessage, ToolCall
 from threadhaven_contracts.tools import ToolResult
-from threadhaven_core.loop.context import Transcript
+from threadhaven_core.loop.context import citations, sources_of
+from threadhaven_core.loop.graph import add_sources, model_turns
 from threadhaven_core.loop.history import validate_history
 from threadhaven_core.loop.model_step import backoff_s
 from threadhaven_core.loop.tool_step import MAX_PREVIEW_CHARS, args_preview, summary
@@ -29,41 +33,39 @@ def test_summary_names_the_reason_the_hit_count_or_the_size() -> None:
 
 
 def test_sources_skip_malformed_hits_and_citations_match_paths_or_names() -> None:
-    transcript = Transcript([])
-    call = ToolCall(id="c1", name="kb.search", arguments_json="{}")
     hits = [{"file": "home/leases.md", "snippet": "renewal"}, {"file": 3}, "junk"]
-    transcript.add_tool_result(call, ToolResult(ok=True, content="r", data={"hits": hits}))
-    transcript.add_tool_result(call, ToolResult(ok=True, content="r", data={"hits": "none"}))
-    transcript.add_tool_result(call, ToolResult(ok=True, content="r", data={"hits": hits[:1]}))
+    leases = {"file": "home/leases.md", "snippet": "renewal"}
 
-    assert transcript.sources == [FileCitation(file="home/leases.md", snippet="renewal")] * 2
+    assert sources_of({"hits": hits}) == [leases]
+    assert sources_of({"hits": "none"}) == []
+    assert sources_of({}) == []
     cited = [FileCitation(file="home/leases.md", snippet="renewal")]
-    assert transcript.citations("See leases.md.") == cited
-    assert transcript.citations("See home/leases.md.") == cited
-    assert transcript.citations("No file named.") == []
+    assert citations([leases, leases], "See leases.md.") == cited
+    assert citations([leases], "See home/leases.md.") == cited
+    assert citations([leases], "No file named.") == []
 
 
-def test_a_checkpoint_round_trips_and_older_ones_without_sources_load() -> None:
-    transcript = Transcript([ChatMessage(role="user", content="q")])
-    transcript.sources.append(FileCitation(file="a.md", snippet="s"))
+def test_add_sources_keeps_each_file_once_with_its_first_snippet() -> None:
+    first = {"file": "a.md", "snippet": "first"}
+    later = {"file": "a.md", "snippet": "later"}
+    other = {"file": "b.md", "snippet": "b"}
 
-    assert Transcript.from_checkpoint(transcript.checkpoint()) == transcript
-    bare = Transcript.from_checkpoint({"messages": [{"role": "user", "content": "q"}]})
-    assert bare.sources == []
+    assert add_sources([first], [later, other, other]) == [first, other]
+    assert add_sources([], []) == []
 
 
 def test_model_turns_count_assistant_messages_after_the_last_user_message() -> None:
     messages = [
-        ChatMessage(role="user", content="first"),
-        ChatMessage(role="assistant", content="old answer"),
-        ChatMessage(role="user", content="second"),
-        ChatMessage(role="assistant", tool_calls=[ToolCall(id="a", name="t", arguments_json="")]),
-        ChatMessage(role="tool", content="r", tool_call_id="a"),
-        ChatMessage(role="assistant", content="new answer"),
+        HumanMessage(content="first"),
+        AIMessage(content="old answer"),
+        HumanMessage(content="second"),
+        AIMessage(content="", tool_calls=[tool_call(name="t", args={}, id="a")]),
+        ToolMessage(content="r", tool_call_id="a"),
+        AIMessage(content="new answer"),
     ]
     validate_history(messages)
 
-    assert Transcript(messages).model_turns() == 2
+    assert model_turns(messages) == 2
 
 
 def test_backoff_doubles_with_at_most_half_again_of_jitter() -> None:
@@ -76,12 +78,9 @@ def test_allowed_tools_carry_a_reason_too() -> None:
 
 
 def test_a_file_name_is_cited_only_as_a_whole_name() -> None:
-    transcript = Transcript([])
-    call = ToolCall(id="c1", name="kb.search", arguments_json="{}")
-    hits = [{"file": "a.md", "snippet": "s"}]
-    transcript.add_tool_result(call, ToolResult(ok=True, content="r", data={"hits": hits}))
+    sources = sources_of({"hits": [{"file": "a.md", "snippet": "s"}]})
 
-    assert transcript.citations("See data.md and b.a.md.") == []
-    assert transcript.citations("See a.md-old.") == []
-    assert [c.file for c in transcript.citations("See (a.md).")] == ["a.md"]
-    assert [c.file for c in transcript.citations("a.md: renewal")] == ["a.md"]
+    assert citations(sources, "See data.md and b.a.md.") == []
+    assert citations(sources, "See a.md-old.") == []
+    assert [c.file for c in citations(sources, "See (a.md).")] == ["a.md"]
+    assert [c.file for c in citations(sources, "a.md: renewal")] == ["a.md"]

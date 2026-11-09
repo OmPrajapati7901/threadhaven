@@ -20,6 +20,7 @@ from threadhaven_api.runs.routes import router as runs_router
 from threadhaven_api.runs.stream import router as stream_router
 from threadhaven_api.wiring import build_chat_model
 from threadhaven_contracts import HealthResponse
+from threadhaven_core.loop.checkpoints import open_checkpointer
 from threadhaven_core.observability import configure_logging, configure_tracing
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
@@ -77,10 +78,11 @@ async def build_registry(settings: Settings, index: KeywordIndex) -> ToolRegistr
 
 
 async def start_runtime(
-    app: FastAPI, settings: Settings, index: KeywordIndex
+    app: FastAPI, settings: Settings, index: KeywordIndex, cleanup: AsyncExitStack
 ) -> RunSupervisor | None:
-    """Wire the agent loop with assemble(); without a configured model, executor stays None and
-    startRun answers 503. An executor already on app.state (tests) keeps its own supervisor."""
+    """Wire the agent loop with assemble(); without a configured model, executor stays None,
+    no checkpointer file is created and startRun answers 503. An executor already on app.state
+    (tests) keeps its own supervisor."""
     if app.state.executor is not None:
         return build_supervisor(app)
     try:
@@ -88,6 +90,9 @@ async def start_runtime(
     except ValueError as error:
         log.warning("model.not_configured", reason=str(error))
         return None
+    # Opened only for a configured model, before the supervisor starts, so the exit stack
+    # closes it after the supervisor's shutdown.
+    checkpointer = await cleanup.enter_async_context(open_checkpointer(settings.graph_db()))
     runtime = assemble(
         settings,
         session_factory=app.state.sessionmaker,
@@ -96,6 +101,7 @@ async def start_runtime(
         classify_error=classify_error,
         registry=await build_registry(settings, index),
         owner_id=f"api-{uuid.uuid4()}",
+        checkpointer=checkpointer,
     )
     app.state.executor = runtime.loop
     return runtime.supervisor
@@ -125,7 +131,7 @@ def create_app() -> FastAPI:
             index = KeywordIndex()
             cleanup.callback(index.close)
             cleanup.callback(reset_runtime, app)
-            app.state.supervisor = await start_runtime(app, settings, index)
+            app.state.supervisor = await start_runtime(app, settings, index, cleanup)
             if app.state.supervisor is not None:
                 cleanup.push_async_callback(app.state.supervisor.shutdown)
                 await app.state.supervisor.recover()  # resume runs a crash left unfinished

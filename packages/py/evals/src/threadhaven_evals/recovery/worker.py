@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.runs import RunState
+from threadhaven_core.loop.checkpoints import open_checkpointer
 from threadhaven_core.observability import configure_logging
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.states import TERMINAL
@@ -92,24 +93,26 @@ async def serve(
         factory = async_sessionmaker(engine, expire_on_commit=False)
         registry = ToolRegistry()
         registry.register(make_effect_tool(settings.data_dir / EFFECTS_LOG))
-        runtime = assemble(
-            settings,
-            session_factory=factory,
-            bus=EventBus(),
-            chat_model=RecoveryChatModel.from_json(script, delay_s=delay_s, sleep=sleep),
-            classify_error=classify_error,
-            registry=registry,
-            owner_id=f"recovery-{os.getpid()}-{uuid.uuid4()}",
-            tool_names=(NAME,),
-        )
-        try:
-            await sweep(factory, runtime.supervisor)
-            on_ready()
-            while await unfinished_count(factory):
-                await sleep(poll_s)
+        async with open_checkpointer(settings.graph_db()) as checkpointer:
+            runtime = assemble(
+                settings,
+                session_factory=factory,
+                bus=EventBus(),
+                chat_model=RecoveryChatModel.from_json(script, delay_s=delay_s, sleep=sleep),
+                classify_error=classify_error,
+                registry=registry,
+                owner_id=f"recovery-{os.getpid()}-{uuid.uuid4()}",
+                checkpointer=checkpointer,
+                tool_names=(NAME,),
+            )
+            try:
                 await sweep(factory, runtime.supervisor)
-        finally:
-            await runtime.supervisor.shutdown()
+                on_ready()
+                while await unfinished_count(factory):
+                    await sleep(poll_s)
+                    await sweep(factory, runtime.supervisor)
+            finally:
+                await runtime.supervisor.shutdown()
     finally:
         await engine.dispose()
 

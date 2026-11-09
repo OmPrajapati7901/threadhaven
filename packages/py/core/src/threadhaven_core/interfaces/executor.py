@@ -2,23 +2,20 @@
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from threadhaven_core.runs.store import Checkpoint
+
+class UnsupportedCheckpoint(Exception):
+    """The run's stored state has a version this executor does not read; the supervisor fails
+    the run with reason "unsupported_checkpoint" instead of resuming it."""
 
 
 class RunExecutor(Protocol):
     async def execute(
-        self,
-        workspace_id: uuid.UUID,
-        run_id: uuid.UUID,
-        *,
-        resume: Checkpoint | None,
-        cancel: asyncio.Event,
+        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, cancel: asyncio.Event
     ) -> None:
-        """Drive the run to a terminal state through RunStore. Must be safe to call again
-        with the last checkpoint after a crash at any await point: the executor discards the
-        run's unfinished steps first (P0-12) and commits the final message and the terminal
-        state together (P0-18)."""
+        """Drive the run to a terminal state through RunStore. Must be safe to call again after
+        a crash at any await point: the executor discards the run's unfinished steps first
+        (P0-12), resumes from its own stored state (P1-03, LangGraph's checkpointer) and commits
+        the final message and the terminal state together (P0-18)."""
         ...

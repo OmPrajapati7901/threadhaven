@@ -1,4 +1,5 @@
-"""Locked tests for P0-12: the run store (state, steps, checkpoints and the event log)."""
+"""Locked tests for P0-12: the run store (state, steps, checkpoints and the event log).
+P1-03: last_checkpoint is gone (LangGraph's checkpointer owns resume)."""
 
 import asyncio
 import uuid
@@ -204,7 +205,6 @@ async def test_an_unknown_run_id_raises_run_not_found_from_every_method(store: R
         store.transition(missing, RunState.RUNNING),
         store.append(missing, "usage.updated", usage()),
         store.start_step(missing, "model"),
-        store.last_checkpoint(missing),
         store.events_after(missing, 0),
         store.get_state(missing),
         store.discard_unfinished_steps(missing),

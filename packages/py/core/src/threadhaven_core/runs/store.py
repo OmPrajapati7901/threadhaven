@@ -4,18 +4,17 @@ import uuid
 from collections.abc import Sequence
 from typing import Any, Final, Literal
 
+from langchain_core.messages import AnyMessage
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.budget import ConnectionLabel, RunBudget
 from threadhaven_contracts.events import FileCitation, RunEvent, RunStateChanged, StepDiscarded
-from threadhaven_contracts.model_io import ChatMessage, Usage
+from threadhaven_contracts.model_io import Usage
 from threadhaven_contracts.runs import RunState, StepState
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.rows import CHECKPOINT_VERSION as CHECKPOINT_VERSION
-from threadhaven_core.runs.rows import Checkpoint as Checkpoint
-from threadhaven_core.runs.rows import UnsupportedCheckpoint as UnsupportedCheckpoint
-from threadhaven_core.runs.rows import decode_checkpoint, event_from_row
+from threadhaven_core.runs.rows import event_from_row
 from threadhaven_core.runs.states import TERMINAL, check_transition
 from threadhaven_core.runs.transcript import history_for, save_answer
 from threadhaven_core.runs.usage import append_event, save_usage, sum_tokens
@@ -63,16 +62,24 @@ class RunStore:
         return changed
 
     async def transition_as(
-        self, run_id: uuid.UUID, target: RunState, owner: str, reason: str | None = None
+        self,
+        run_id: uuid.UUID,
+        target: RunState,
+        owner: str,
+        reason: str | None = None,
+        error: dict[str, Any] | None = None,
     ) -> RunStateChanged | None:
         """Transition only while `owner` holds the run's lease, checked in the same write (a
         fence against a stale owner). Returns None and writes nothing when it does not; a
-        terminal target also clears the lease in that write."""
+        terminal target also clears the lease in that write. `error` fields are appended as an
+        error event in the same write, before the state change (clients stop at run.completed)."""
         async with scoped_session(self._factory, self._workspace_id, write=True) as session:
             run = await self._require_run(session, run_id)
             if run.lease_owner != owner:
                 return None
+            first = [await self._append(session, run_id, "error", error, None)] if error else []
             changed, events = await self._transition(session, run_id, target, reason)
+            events = [*first, *events]
             if target in TERMINAL:
                 run.lease_owner, run.lease_expires_at = None, None
         self._publish_all(events)
@@ -188,21 +195,9 @@ class RunStore:
             await self._require_run(session, run_id)
             return await sum_tokens(session, run_id)
 
-    async def load_history(self, run_id: uuid.UUID) -> list[ChatMessage]:
+    async def load_history(self, run_id: uuid.UUID) -> list[AnyMessage]:
         async with scoped_session(self._factory, self._workspace_id) as session:
             return await history_for(session, await self._require_run(session, run_id))
-
-    async def last_checkpoint(self, run_id: uuid.UUID) -> Checkpoint | None:
-        async with scoped_session(self._factory, self._workspace_id) as session:
-            await self._require_run(session, run_id)
-            statement = (
-                select(Step)
-                .where(Step.run_id == run_id, Step.state == StepState.SUCCEEDED)
-                .order_by(Step.idx.desc())
-                .limit(1)
-            )
-            step = (await session.execute(statement)).scalar_one_or_none()
-        return None if step is None else decode_checkpoint(step.idx, step.checkpoint)
 
     async def events_after(
         self, run_id: uuid.UUID, after_seq: int, limit: int = 500

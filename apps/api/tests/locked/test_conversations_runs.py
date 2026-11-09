@@ -1,4 +1,5 @@
-"""Locked tests for P0-24: conversations and runs API, with a fake executor on app.state."""
+"""Locked tests for P0-24: conversations and runs API, with a fake executor on app.state.
+P1-03: execute takes no checkpoint (setup only)."""
 
 import asyncio
 import uuid
@@ -38,7 +39,6 @@ class FakeExecutor:
         workspace_id: uuid.UUID,
         run_id: uuid.UUID,
         *,
-        resume: object,
         cancel: asyncio.Event,
     ) -> None:
         self.started.append(run_id)

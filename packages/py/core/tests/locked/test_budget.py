@@ -93,7 +93,7 @@ async def execute(
     make_loop: MakeLoop, scope: Scope, run_id: uuid.UUID, model: ScriptedChatModel
 ) -> None:
     loop = make_loop(model, config=CONFIG)
-    await loop.execute(scope[0], run_id, resume=None, cancel=asyncio.Event())
+    await loop.execute(scope[0], run_id, cancel=asyncio.Event())
 
 
 def of_type[T](events: Sequence[RunEvent], kind: type[T]) -> list[T]:

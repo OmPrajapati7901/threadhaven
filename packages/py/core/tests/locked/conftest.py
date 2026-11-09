@@ -1,22 +1,26 @@
 """Shared fixtures for the P0-18 locked tests: a migrated database with one workspace and one
 conversation, a folder of notes, and a registry with the P0 tools over that folder. P1-02
-(ADR-0005): make_loop takes a LangChain chat model and the providers' classify_error."""
+(ADR-0005): make_loop takes a LangChain chat model and the providers' classify_error. P1-03:
+every loop in a test shares one checkpointer on its own file, as the app does."""
 
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.events import RunEvent
 from threadhaven_core.loop.agent import AgentLoop, LoopConfig
+from threadhaven_core.loop.checkpoints import open_checkpointer
 from threadhaven_core.runs.bus import EventBus
 from threadhaven_core.runs.store import RunStore
 from threadhaven_core.tools.registry import ToolRegistry
@@ -70,6 +74,12 @@ async def scope(db: async_sessionmaker[AsyncSession]) -> tuple[uuid.UUID, uuid.U
         session.add(conversation)
         await session.commit()
         return workspace.id, conversation.id
+
+
+@pytest.fixture
+async def checkpointer(tmp_path: Path) -> AsyncIterator[BaseCheckpointSaver[Any]]:
+    async with open_checkpointer(tmp_path / "graph.sqlite") as saver:
+        yield saver
 
 
 @pytest.fixture
@@ -128,7 +138,10 @@ def new_run(
 
 @pytest.fixture
 def make_loop(
-    registry: ToolRegistry, store_for: Callable[[uuid.UUID], RunStore], notes_dir: Path
+    registry: ToolRegistry,
+    store_for: Callable[[uuid.UUID], RunStore],
+    notes_dir: Path,
+    checkpointer: BaseCheckpointSaver[Any],
 ) -> MakeLoop:
     def build(
         chat_model: BaseChatModel,
@@ -146,6 +159,7 @@ def make_loop(
             store_for=store_for,
             config=config or LoopConfig(model=MODEL, tool_names=TOOL_NAMES + offer),
             workspace_dir=notes_dir,
+            checkpointer=checkpointer,
             callbacks=callbacks,
             clock=clock,
             sleep=sleep,

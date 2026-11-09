@@ -26,7 +26,7 @@ TIMEOUT = 10
 
 class HoldExecutor:
     async def execute(
-        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, resume: object, cancel: asyncio.Event
+        self, workspace_id: uuid.UUID, run_id: uuid.UUID, *, cancel: asyncio.Event
     ) -> None:
         await cancel.wait()
 

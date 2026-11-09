@@ -1,11 +1,13 @@
 """Locked tests for P0-18: assemble() wires bus, store factory, loop and supervisor in one place.
-P1-02 (ADR-0005): assemble takes a chat model and classify_error."""
+P1-02 (ADR-0005): assemble takes a chat model and classify_error; P1-03: and the checkpointer."""
 
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -40,6 +42,7 @@ async def test_assemble_with_the_scripted_model_runs_a_submitted_run_to_complete
     registry: ToolRegistry,
     notes_dir: Path,
     tmp_path: Path,
+    checkpointer: BaseCheckpointSaver[Any],
 ) -> None:
     search = ToolCall(id="c1", name="kb.search", arguments_json='{"query": "lease renewal"}')
     model = ScriptedChatModel(
@@ -59,6 +62,7 @@ async def test_assemble_with_the_scripted_model_runs_a_submitted_run_to_complete
         classify_error=classify_error,
         registry=registry,
         owner_id="t",
+        checkpointer=checkpointer,
     )
     assert runtime.bus is bus
     run_id = await new_run()

@@ -56,6 +56,7 @@ async def test_retry_is_checked_before_opening_another_step(world: World, limit:
         store_for=lambda _: world.store(),
         config=LoopConfig(model="m", tool_names=("workspace.read_file",), max_output_tokens=100),
         workspace_dir=world.tmp_path,
+        checkpointer=world.checkpointer,
         clock=lambda: now[0],
         sleep=sleep,
     )
@@ -149,6 +150,7 @@ async def test_runtime_boundary_and_usage_publication(
         classify_error=classify_error,
         registry=world.registry,
         owner_id="worker",
+        checkpointer=world.checkpointer,
         tool_names=tools,
     )
     await execute(world, runtime.loop, run_id)

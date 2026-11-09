@@ -1,5 +1,9 @@
 """Extra tests for P0-18: failure, no-op and cancel paths of the loop, load_history,
-complete_run and assemble(tool_names=...)."""
+complete_run and assemble(tool_names=...). P1-03: World holds the run checkpointer, and
+`seed` stores a graph state the way a crashed run leaves one."""
+
+# pyright: reportMissingTypeStubs=false, reportUnknownMemberType=false
+#   (World.seed compiles a langgraph graph, which ships no type information; ADR-0005)
 
 import asyncio
 import uuid
@@ -10,12 +14,12 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.events import ErrorEvent, FileCitation, StepDiscarded
 from threadhaven_contracts.model_io import (
-    ChatMessage,
     Finished,
     ModelEvent,
     ProviderError,
@@ -23,9 +27,11 @@ from threadhaven_contracts.model_io import (
     Usage,
 )
 from threadhaven_contracts.runs import RunState
-from threadhaven_core.loop.agent import AgentLoop, LoopConfig
+from threadhaven_core.loop.agent import NODES, AgentLoop, LoopConfig
+from threadhaven_core.loop.checkpoints import Checkpointer, open_checkpointer
+from threadhaven_core.loop.graph import build_graph, initial_state
 from threadhaven_core.runs.bus import EventBus
-from threadhaven_core.runs.store import Checkpoint, RunStore
+from threadhaven_core.runs.store import RunStore
 from threadhaven_core.runtime import assemble
 from threadhaven_core.settings import Settings
 from threadhaven_core.tools.registry import ToolRegistry
@@ -46,8 +52,14 @@ ANSWER: list[ModelEvent] = [
 
 
 class World:
-    def __init__(self, factory: async_sessionmaker[AsyncSession], tmp_path: Path) -> None:
+    def __init__(
+        self,
+        factory: async_sessionmaker[AsyncSession],
+        tmp_path: Path,
+        checkpointer: Checkpointer,
+    ) -> None:
         self.factory, self.bus, self.tmp_path = factory, EventBus(), tmp_path
+        self.checkpointer = checkpointer
         self.workspace_id, self.conversation_id = uuid.uuid7(), uuid.uuid7()
         self.registry = ToolRegistry()
         self.registry.register(READ_FILE)
@@ -75,8 +87,15 @@ class World:
             store_for=lambda _: self.store(),
             config=LoopConfig(model="m", tool_names=("workspace.read_file",), **config),
             workspace_dir=self.tmp_path,
+            checkpointer=self.checkpointer,
             sleep=self.sleep,
         )
+
+    async def seed(self, run_id: uuid.UUID, messages: list[AnyMessage]) -> None:
+        """Store a graph state for the run, as a crash after a model step leaves one."""
+        graph = build_graph(NODES, max_steps=8).compile(checkpointer=self.checkpointer)
+        config: Any = {"configurable": {"thread_id": str(run_id)}}
+        await graph.aupdate_state(config, initial_state(messages), as_node="model")
 
 
 @pytest.fixture
@@ -85,7 +104,14 @@ async def world(tmp_path: Path) -> AsyncIterator[World]:
     config.set_main_option("sqlalchemy.url", database_url(tmp_path))
     await asyncio.to_thread(command.upgrade, config, "head")
     engine = create_engine(database_url(tmp_path))
-    world = World(async_sessionmaker(engine, expire_on_commit=False), tmp_path)
+    async with open_checkpointer(tmp_path / "graph.sqlite") as saver:
+        world = World(async_sessionmaker(engine, expire_on_commit=False), tmp_path, saver)
+        await _seed_owner(world)
+        yield world
+    await engine.dispose()
+
+
+async def _seed_owner(world: World) -> None:
     async with world.factory() as session:
         user = User(display_name="Owner", password_hash="x")  # noqa: S106
         session.add(user)
@@ -95,8 +121,6 @@ async def world(tmp_path: Path) -> AsyncIterator[World]:
         ids = {"id": world.conversation_id, "workspace_id": world.workspace_id}
         session.add(Conversation(**ids, title="c"))
         await session.commit()
-    yield world
-    await engine.dispose()
 
 
 async def execute(
@@ -104,11 +128,10 @@ async def execute(
     loop: AgentLoop,
     run_id: uuid.UUID,
     *,
-    resume: Checkpoint | None = None,
     cancel: asyncio.Event | None = None,
 ) -> None:
     cancel = cancel or asyncio.Event()
-    await loop.execute(world.workspace_id, run_id, resume=resume, cancel=cancel)
+    await loop.execute(world.workspace_id, run_id, cancel=cancel)
 
 
 async def test_a_non_retryable_provider_error_fails_the_run_without_retrying(world: World) -> None:
@@ -167,11 +190,11 @@ async def test_a_cancel_set_before_the_first_step_calls_nothing(world: World) ->
 
 async def test_an_invalid_history_fails_the_run_as_an_internal_error(world: World) -> None:
     run_id = await world.new_run()
-    orphan = ChatMessage(role="tool", content="r", tool_call_id="zzz")
-    messages = [ChatMessage(role="system"), orphan, ChatMessage(role="user", content="q")]
-    resume = Checkpoint(1, {"messages": [m.model_dump(mode="json") for m in messages]})
+    await world.store().transition(run_id, RunState.RUNNING)
+    orphan = ToolMessage(content="r", tool_call_id="zzz")
+    await world.seed(run_id, [SystemMessage(content=""), orphan, HumanMessage(content="q")])
     adapter = ScriptedChatModel(turns=[ANSWER])
-    await execute(world, world.loop(adapter), run_id, resume=resume)
+    await execute(world, world.loop(adapter), run_id)
 
     events = await world.store().events_after(run_id, 0)
     assert [e.category for e in events if isinstance(e, ErrorEvent)] == ["internal"]
@@ -193,10 +216,10 @@ async def test_load_history_holds_earlier_runs_and_stops_at_this_runs_question(
 
     history = await store.load_history(second)
 
-    assert [(m.role, m.content) for m in history] == [
-        ("user", "First?"),
-        ("assistant", "One."),
-        ("user", "Second?"),
+    assert [(m.type, m.text) for m in history] == [
+        ("human", "First?"),
+        ("ai", "One."),
+        ("human", "Second?"),
     ]
 
 
@@ -240,6 +263,7 @@ async def test_assemble_passes_tool_names_to_the_loop(world: World) -> None:
         classify_error=classify_error,
         registry=world.registry,
         owner_id="worker",
+        checkpointer=world.checkpointer,
         tool_names=("workspace.read_file",),
     )
     await execute(world, runtime.loop, run_id)

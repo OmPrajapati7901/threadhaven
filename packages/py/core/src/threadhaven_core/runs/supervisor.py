@@ -8,8 +8,9 @@ Lease rules (P0-13, ADR-0004):
   (`RunStore.transition_as`), so a stale owner never writes.
 - A terminal state releases the lease, and so does a run that stops to wait for a person
   (waiting_approval, paused, needs_attention). `shutdown()` leaves other leases to expire.
-- `recover()` re-acquires expired leases of unfinished runs and resumes each from its last
-  checkpoint, skipping runs whose task is still live here; a `cancelling` run is finished as
+- `recover()` re-acquires expired leases of unfinished runs and resumes each (the executor
+  continues from its own stored state),
+  skipping runs whose task is still live here; a `cancelling` run is finished as
   `cancelled` without starting the executor.
 
 Lease sessions are short and never span a call into RunStore or the executor.
@@ -20,15 +21,16 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from threadhaven_contracts.runs import RunState
-from threadhaven_core.interfaces.executor import RunExecutor
+from threadhaven_core.interfaces.executor import RunExecutor, UnsupportedCheckpoint
 from threadhaven_core.runs.leases import Leases
-from threadhaven_core.runs.states import ALLOWED, TERMINAL, InvalidTransition
-from threadhaven_core.runs.store import RunStore, UnsupportedCheckpoint
+from threadhaven_core.runs.states import ALLOWED, TERMINAL, InvalidTransition, failure_error
+from threadhaven_core.runs.store import RunStore
 
 log = structlog.get_logger(__name__)
 
@@ -196,17 +198,13 @@ class RunSupervisor:
                 return None
             if target is RunState.CANCELLED:
                 return None
-        try:
-            resume = await store.last_checkpoint(run_id)
-        except UnsupportedCheckpoint:
-            log.exception("run.resume_failed")
-            return "unsupported_checkpoint"
         if live.cancel.is_set():
             return None
         try:
-            await self._executor.execute(
-                live.workspace_id, run_id, resume=resume, cancel=live.cancel
-            )
+            await self._executor.execute(live.workspace_id, run_id, cancel=live.cancel)
+        except UnsupportedCheckpoint:
+            log.exception("run.resume_failed")
+            return "unsupported_checkpoint"
         except Exception:
             log.exception("run.executor_failed")
             return "executor_error"
@@ -249,17 +247,23 @@ class RunSupervisor:
             if await self._fenced(run_id, live, RunState.CANCELLING, "cancel requested"):
                 await self._fenced(run_id, live, RunState.CANCELLED, "cancelled")
         elif state is RunState.RUNNING:
-            await self._fenced(run_id, live, RunState.FAILED, failure or "executor_incomplete")
+            reason = failure or "executor_incomplete"
+            await self._fenced(run_id, live, RunState.FAILED, reason, failure_error(reason))
         else:  # waiting_approval, paused or needs_attention: a person acts next (ADR-0004)
             await self._leases.release(live.workspace_id, run_id)
             log.info("run.lease_released_waiting", state=state.value)
 
     async def _fenced(
-        self, run_id: uuid.UUID, live: _LiveRun, target: RunState, reason: str
+        self,
+        run_id: uuid.UUID,
+        live: _LiveRun,
+        target: RunState,
+        reason: str,
+        error: dict[str, Any] | None = None,
     ) -> bool:
         """Transition only while we hold the lease; on False the lease is lost."""
         store = self._store_for(live.workspace_id)
-        if await store.transition_as(run_id, target, self._owner_id, reason) is not None:
+        if await store.transition_as(run_id, target, self._owner_id, reason, error) is not None:
             return True
         if not live.lease_lost:
             live.lease_lost = True
