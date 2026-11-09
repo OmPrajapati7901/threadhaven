@@ -10,11 +10,10 @@ paths:
 
 ## Secret Management
 
-- Provider keys and other credentials come from the vault (plan section 9) at call time, passed to
-  the code that needs them; never from `os.environ` or `python-dotenv`
-- Settings (`pydantic-settings`) hold non-secret values and the vault key path, plus the one
-  development fallback `model_api_key` (a `SecretStr`, used only when `model_key_ref` is unset);
-  only the app's entry point passes `_env_file`
+- Provider keys and other credentials are `SecretStr` fields of `Settings` (`pydantic-settings`),
+  filled from the git-ignored `.env` for now (ADR-0006; no Keychain); never read `os.environ` or
+  use `python-dotenv`. Only the app's entry point passes `_env_file`; only the composition root
+  calls `get_secret_value()` and passes the value to the client that needs it
 - Never log a secret, put one in a prompt, or include one in an event or error message
 
 ## Security Scanning

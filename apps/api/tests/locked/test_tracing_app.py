@@ -1,6 +1,6 @@
 """Locked tests for P1-04 (AGENTS.md "observers never break a run"): the lifespan passes
 build_tracing's callbacks to the agent loop, a callback that raises does not stop a run, flush
-runs once at shutdown, and a listed backend without its key refs fails start-up."""
+runs once at shutdown, and a listed backend without its keys fails start-up."""
 
 import asyncio
 import json
@@ -79,8 +79,8 @@ def configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "FAKE_SCRIPT": str(script),
         "MODEL_NAME": "scripted",
         "TRACE_BACKENDS": "[]",
-        "LANGFUSE_PUBLIC_KEY_REF": "",
-        "LANGFUSE_SECRET_KEY_REF": "",
+        "LANGFUSE_PUBLIC_KEY": "",
+        "LANGFUSE_SECRET_KEY": "",
     }.items():
         monkeypatch.setenv(f"THREADHAVEN_{name}", value)
     config = Config(str(DB_PACKAGE / "alembic.ini"))
@@ -123,13 +123,13 @@ async def test_a_raising_callback_from_build_tracing_does_not_stop_the_run_and_f
     assert flushed == [True]
 
 
-async def test_langfuse_listed_without_key_refs_fails_start_up_naming_the_setting(
+async def test_langfuse_listed_without_keys_fails_start_up_naming_the_setting(
     configured: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("THREADHAVEN_TRACE_BACKENDS", '["langfuse"]')
     app = main.create_app()
 
-    with pytest.raises(ValueError, match="langfuse_public_key_ref"):
+    with pytest.raises(ValueError, match="langfuse_public_key"):
         async with app.router.lifespan_context(app):
             pass
 
