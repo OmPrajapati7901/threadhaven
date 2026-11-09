@@ -12,6 +12,12 @@ dev: migrate
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -f .env ]]; then set -a; source ./.env; set +a; fi
+    # turbo starts the API from apps/api, so a relative data dir would miss the database that
+    # `migrate` just made at ./.data (alembic's env.py always uses ./.data): pin it absolutely.
+    case "${THREADHAVEN_DATA_DIR:-.data}" in
+      .data | ./.data | "$PWD/.data") export THREADHAVEN_DATA_DIR="$PWD/.data" ;;
+      *) echo "just dev migrates ./.data only; unset THREADHAVEN_DATA_DIR (now '$THREADHAVEN_DATA_DIR')" >&2; exit 1 ;;
+    esac
     pnpm turbo run dev
 
 # Create or upgrade the local database at .data/threadhaven.db.

@@ -43,7 +43,7 @@ Settings come from `THREADHAVEN_*` environment variables (`packages/py/core/src/
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `THREADHAVEN_DATA_DIR` | `.data` | Database, files, logs and vault (git-ignored) |
+| `THREADHAVEN_DATA_DIR` | `.data` | Database, files, logs and vault (git-ignored); `just dev` always uses the repo root's `.data` |
 | `THREADHAVEN_LOG_LEVEL` | `INFO` | Log level |
 
 For local development the API also reads a git-ignored `.env` in the directory it starts in (copy
