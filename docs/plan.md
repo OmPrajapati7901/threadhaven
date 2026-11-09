@@ -1262,7 +1262,7 @@ The largest risks are human and scope-related, not technical: a solo developer w
 | 12 | Reference projects ship the same differentiators | Competitive | High | Low for personal use; medium if commercialised | Measure your outcomes, not feature parity; stay narrow | A reference project closes your measured gap |
 | 13 | Licence contamination from copied code | Legal | Low | High | No copying from AGPL or Open WebUI code; provenance note in ADRs; licence scan in CI | Any file with foreign copyright header |
 | 14 | Name conflict for "Threadhaven" | Legal | Low | Medium | Trademark and domain search before any public release | Search hit in your class |
-| 15 | Hosted traces (Langfuse) hold private document text (2026-11-07, ADR-0005) | Security | Certain when enabled | Medium | Opt-in in settings; keys in the Keychain; clear `trace_backends` to stop | A trace project shared beyond the owner |
+| 15 | Hosted traces (Langfuse) hold private document text (2026-11-07, ADR-0005) | Security | Certain when enabled | Medium | Opt-in in settings; keys in the git-ignored `.env` (ADR-0006); clear `trace_backends` to stop | A trace project shared beyond the owner |
 | 16 | LangGraph replay semantics or checkpoint format change on upgrade (ADR-0005) | Technical | Medium | High | One unit of work per node; locked resume tests; kill -9 harness; a stored-checkpoint compatibility test before any `langgraph-checkpoint` upgrade | Resume test or harness failure after a dependency bump |
 
 **Risks added by your setup**
@@ -1545,7 +1545,7 @@ T1–T10 are now 24 task cards in docs/cards (109–144 h; P0-24 was added for t
 | D26 | shadcn/ui (Radix + Tailwind) in `packages/ts/ui` | Owned, accessible components that coding agents know | — |
 | D27 | Memory and skills follow Hermes Agent's shapes and limits, with approval on by default and id-addressed entries | Most developed reference design; MIT | Memory acceptance above 95% for 8 weeks |
 | D28 | Observability: in-app timeline and JSON logs always; Aspire Dashboard on demand via OTLP. **Revised 2026-11-07 (ADR-0005):** hosted traces allowed, see D29 | Fits 16 GB and keeps data local by default | An always-on box arrives |
-| D29 | Langfuse traces through its LangChain callback, optional, always on when configured, full content; keys from the Keychain; LangSmith dropped (2026-11-07, ADR-0005 as amended) | Owner wants hosted run traces in one tool; LangSmith can come back as a second backend in `trace_backends` | Traces are shared beyond the owner, or content must be masked |
+| D29 | Langfuse traces through its LangChain callback, optional, always on when configured, full content; keys from `.env` (ADR-0006, 2026-11-09; was the Keychain); LangSmith dropped (2026-11-07, ADR-0005 as amended) | Owner wants hosted run traces in one tool; LangSmith can come back as a second backend in `trace_backends` | Traces are shared beyond the owner, or content must be masked |
 
 ### Unresolved decisions and the evidence that settles them
 

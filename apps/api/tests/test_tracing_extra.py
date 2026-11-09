@@ -32,8 +32,7 @@ from threadhaven_db.models import Conversation, User, Workspace
 from threadhaven_db.scoping import begin_write, scoped_session
 
 DB_PACKAGE = Path(__file__).resolve().parents[3] / "packages" / "py" / "db"
-PUBLIC_REF = "lf/public"
-SECRET_REF = "lf/secret"  # noqa: S105 (a Keychain ref)
+FAKE_KEY = "fake credential"
 LEAKED = "sk-proj-AbCdEf1234567890"
 
 
@@ -73,21 +72,27 @@ def test_mask_redacts_string_dictionary_keys_and_preserves_non_string_keys() -> 
     assert "sk-proj-test123" in payload
 
 
-@pytest.mark.parametrize("setting", ["langfuse_public_key_ref", "langfuse_secret_key_ref"])
-@pytest.mark.parametrize("value", ["local", ""])
-def test_unresolved_key_is_missing(
-    setting: str, value: str, monkeypatch: pytest.MonkeyPatch
+def langfuse_settings(**overrides: object) -> Settings:
+    values: dict[str, object] = {
+        "trace_backends": ("langfuse",),
+        "langfuse_public_key": FAKE_KEY,
+        "langfuse_secret_key": FAKE_KEY,
+    }
+    return Settings.model_validate(values | overrides)
+
+
+@pytest.mark.parametrize("setting", ["langfuse_public_key", "langfuse_secret_key"])
+def test_an_empty_key_from_the_environment_is_missing(
+    setting: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = Settings(
-        trace_backends=("langfuse",),
-        langfuse_public_key_ref=PUBLIC_REF,
-        langfuse_secret_key_ref=SECRET_REF,
-    )
+    monkeypatch.setenv(f"THREADHAVEN_{setting.upper()}", "")
+    other = "langfuse_secret_key" if setting == "langfuse_public_key" else "langfuse_public_key"
+    monkeypatch.setenv(f"THREADHAVEN_{other.upper()}", FAKE_KEY)
+    monkeypatch.setenv("THREADHAVEN_TRACE_BACKENDS", '["langfuse"]')
     client = Mock()
     monkeypatch.setattr(tracing, "Langfuse", client)
-    ref = getattr(settings, setting)
     with pytest.raises(ValueError, match=setting):
-        tracing.build_tracing(settings, read_key=lambda name: value if name == ref else "fake")
+        tracing.build_tracing(Settings())
     client.assert_not_called()
 
 
@@ -96,29 +101,17 @@ def test_callback_failure_is_chained_without_key_text(monkeypatch: pytest.Monkey
     client = Mock()
     monkeypatch.setattr(tracing, "Langfuse", Mock(return_value=client))
     monkeypatch.setattr(tracing, "MaskedErrorsHandler", Mock(side_effect=error))
-    settings = Settings(
-        trace_backends=("langfuse",),
-        langfuse_public_key_ref=PUBLIC_REF,
-        langfuse_secret_key_ref=SECRET_REF,
-    )
     with pytest.raises(RuntimeError, match="langfuse") as raised:
-        tracing.build_tracing(settings, read_key=lambda ref: "fake credential")
+        tracing.build_tracing(langfuse_settings())
     assert raised.value.__cause__ is error
-    assert "fake credential" not in str(raised.value)
+    assert FAKE_KEY not in str(raised.value)
 
 
 def test_successful_flush_calls_the_configured_client(monkeypatch: pytest.MonkeyPatch) -> None:
     client, handler = Mock(), Mock()
     monkeypatch.setattr(tracing, "Langfuse", Mock(return_value=client))
     monkeypatch.setattr(tracing, "MaskedErrorsHandler", Mock(return_value=handler))
-    built = tracing.build_tracing(
-        Settings(
-            trace_backends=("langfuse",),
-            langfuse_public_key_ref=PUBLIC_REF,
-            langfuse_secret_key_ref=SECRET_REF,
-        ),
-        read_key=lambda ref: "fake credential",
-    )
+    built = tracing.build_tracing(langfuse_settings())
     built.flush()
     assert built.callbacks == [handler]
     client.flush.assert_called_once_with()
@@ -261,14 +254,12 @@ def test_an_error_echoing_a_key_reaches_the_trace_masked(monkeypatch: pytest.Mon
         LangfuseTransformingSpanExporter, "export", lambda self, spans: SpanExportResult.SUCCESS
     )
     public_key = f"pk-lf-{uuid.uuid4()}"
-    settings = Settings(
-        trace_backends=("langfuse",),
-        langfuse_public_key_ref=PUBLIC_REF,
-        langfuse_secret_key_ref=SECRET_REF,
+    settings = langfuse_settings(
+        langfuse_public_key=public_key,
+        langfuse_secret_key="sk-lf-fake-secret-key",  # noqa: S106 (a test credential)
         langfuse_base_url="http://127.0.0.1:9",
     )
-    keys = {PUBLIC_REF: public_key, SECRET_REF: "sk-lf-fake-secret-key"}
-    built = tracing.build_tracing(settings, read_key=lambda ref: keys[ref or ""])
+    built = tracing.build_tracing(settings)
     with pytest.raises(RuntimeError):
         RunnableLambda(failing).invoke("q", {"callbacks": built.callbacks})
 

@@ -12,7 +12,6 @@ dependencies = [
   "threadhaven-providers",
   "threadhaven-tools",
   "uvicorn[standard]>=0.54.0",
-  "keyring>=25.7.0",
   "argon2-cffi>=25.1.0",
   "sse-starlette>=3.5.0",
   "langfuse>=5.2,<6",

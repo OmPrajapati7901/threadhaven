@@ -53,8 +53,9 @@ P0-18 → P0-20.
 
 Move the runtime onto LangGraph, LangChain chat models and Langfuse tracing before M1
 (owner decision, 2026-11-07). The Architect replaces the locked tests each card names, in a commit
-of its own before hand-off; every old assertion keeps a counterpart. All P1 cards are done
-(P1-03 in PR #40, P1-04 in PR #41); M1 is next.
+of its own before hand-off; every old assertion keeps a counterpart. P1-00 to P1-04 are done
+(P1-03 in PR #40, P1-04 in PR #41); P1-05 (owner, 2026-11-09: secrets from `.env`, no Keychain)
+is in progress; M1 is next.
 
 | Order | ID | Card | Tier | Role | Depends on | Estimate (h) | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -63,6 +64,7 @@ of its own before hand-off; every old assertion keeps a counterpart. All P1 card
 | 3 | [P1-02](P1-02.md) | Agent loop on LangGraph and LangChain chat models | L | Architect | P1-01 | 12–16 | Done |
 | 4 | [P1-03](P1-03.md) | LangGraph's checkpointer owns resume | L | Architect | P1-02 | 10–14 | Done |
 | 5 | [P1-04](P1-04.md) | Tracing to Langfuse | M | Implementer | P1-02, P1-03 | 3–4 | Done |
+| 6 | [P1-05](P1-05.md) | Read every secret from `.env`; remove the Keychain (ADR-0006) | S | Architect | P1-04 | 1–2 | In progress |
 
 **Total:** 36–48 hours. P1-04 is stacked on P1-03 (owner, 2026-11-08: the session id touches files P1-03 rewrites). M1 starts after P1-03.
 

@@ -1,9 +1,7 @@
-"""Composition root: builds the chat model from settings and the Keychain (or a dev key)."""
+"""Composition root: builds the chat model from settings; the key comes from .env (ADR-0006)."""
 
 from typing import assert_never
 
-import keyring
-from keyring.errors import KeyringError
 from langchain_core.language_models import BaseChatModel
 
 from threadhaven_core.settings import Settings
@@ -14,29 +12,10 @@ LOCAL_KEY = "local"
 UNPINNED_MODEL_NAMES = frozenset({"", "auto"})
 
 
-def read_key(ref: str | None) -> str:
-    """Read the API key for ``service/username`` from the Keychain; "local" when no ref is set.
-
-    The error names the ref and never a value. The key is read once, when the model is built.
-    """
-    if not ref:
-        return LOCAL_KEY
-    service, separator, username = ref.partition("/")
-    if not separator or not service or not username:
-        raise ValueError(f"model_key_ref {ref!r} must look like 'service/username'")
-    try:
-        key = keyring.get_password(service, username)
-    except KeyringError as exc:
-        raise ValueError(f"Keychain lookup failed for model_key_ref {ref!r}") from exc
-    if key is None:
-        raise ValueError(f"no Keychain entry for model_key_ref {ref!r}")
-    return key
-
-
 def resolve_key(settings: Settings) -> str:
-    """The Keychain ref when set, else the development key from settings, else "local"."""
-    if settings.model_key_ref or settings.model_api_key is None:
-        return read_key(settings.model_key_ref)
+    """The model key from settings, else "local" for an endpoint that needs none."""
+    if settings.model_api_key is None or not settings.model_api_key.get_secret_value():
+        return LOCAL_KEY
     return settings.model_api_key.get_secret_value()
 
 

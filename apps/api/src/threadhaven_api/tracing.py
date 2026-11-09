@@ -1,4 +1,4 @@
-"""Optional Langfuse callbacks built explicitly from Keychain refs at the composition root."""
+"""Optional Langfuse callbacks built at the composition root from keys in settings (ADR-0006)."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,8 +9,8 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
 from opentelemetry.sdk.trace import TracerProvider
+from pydantic import SecretStr
 
-from threadhaven_api import wiring
 from threadhaven_core.loop.redact import redact_keys
 from threadhaven_core.settings import Settings
 
@@ -50,26 +50,20 @@ class MaskedErrorsHandler(CallbackHandler):
         return level, redact_keys(message)
 
 
-def _key(ref: str | None, setting: str, read_key: Callable[[str | None], str]) -> str:
-    if not ref:
-        raise ValueError(f"{setting} is required for langfuse")
-    try:
-        key = read_key(ref)
-    except ValueError as error:
-        raise ValueError(f"Keychain lookup failed for {setting}") from error
-    if not key or key == wiring.LOCAL_KEY:
+def _key(secret: SecretStr | None, setting: str) -> str:
+    """The key's value; a missing or empty key is an error naming the setting, never a value."""
+    key = secret.get_secret_value() if secret is not None else ""
+    if not key:
         raise ValueError(f"{setting} is required for langfuse")
     return key
 
 
-def build_tracing(
-    settings: Settings, *, read_key: Callable[[str | None], str] = wiring.read_key
-) -> Tracing:
+def build_tracing(settings: Settings) -> Tracing:
     """Build the configured observer; misconfiguration fails startup, export never fails a run."""
     if not settings.trace_backends:
         return Tracing(callbacks=[], flush=lambda: None)
-    public_key = _key(settings.langfuse_public_key_ref, "langfuse_public_key_ref", read_key)
-    secret_key = _key(settings.langfuse_secret_key_ref, "langfuse_secret_key_ref", read_key)
+    public_key = _key(settings.langfuse_public_key, "langfuse_public_key")
+    secret_key = _key(settings.langfuse_secret_key, "langfuse_secret_key")
     try:
         client = Langfuse(
             public_key=public_key,

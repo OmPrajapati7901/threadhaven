@@ -47,9 +47,9 @@ Settings come from `THREADHAVEN_*` environment variables (`packages/py/core/src/
 | `THREADHAVEN_LOG_LEVEL` | `INFO` | Log level |
 
 For local development the API also reads a git-ignored `.env` in the directory it starts in (copy
-`.env.example`); real environment variables win over it. Provider keys belong in the vault
-(`THREADHAVEN_MODEL_KEY_REF`); `THREADHAVEN_MODEL_API_KEY` in `.env` is a development fallback used
-only when no Keychain ref is set.
+`.env.example`); real environment variables win over it. Every key lives in `.env` for now (ADR-0006, no
+Keychain): `THREADHAVEN_MODEL_API_KEY` for the model provider (unset means a local endpoint) and
+`THREADHAVEN_LANGFUSE_PUBLIC_KEY` / `THREADHAVEN_LANGFUSE_SECRET_KEY` for tracing.
 
 ## Layout
 

@@ -1,7 +1,6 @@
-"""The development .env option: settings from a file, and the key fallback order."""
+"""The .env file (ADR-0006): settings and keys from a file, and the key fallback."""
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -33,18 +32,33 @@ def test_a_real_environment_variable_beats_the_env_file(
     assert settings.model_name == "from-env"
 
 
-def test_the_dev_key_is_used_when_no_keychain_ref_is_set() -> None:
+def test_the_key_in_settings_is_used() -> None:
     assert resolve_key(Settings(model_api_key="sk-dev")) == "sk-dev"  # pyright: ignore[reportArgumentType]
 
 
-def test_the_keychain_ref_wins_over_the_dev_key() -> None:
-    settings = Settings(model_key_ref="omniroute/me", model_api_key="sk-dev")  # pyright: ignore[reportArgumentType]
-
-    with patch("keyring.get_password", return_value="from-keychain") as get_password:
-        assert resolve_key(settings) == "from-keychain"
-
-    get_password.assert_called_once_with("omniroute", "me")
-
-
-def test_no_ref_and_no_dev_key_means_a_local_endpoint() -> None:
+def test_no_key_means_a_local_endpoint() -> None:
     assert resolve_key(Settings()) == LOCAL_KEY
+
+
+def test_an_empty_key_line_in_the_env_file_means_a_local_endpoint(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("THREADHAVEN_MODEL_API_KEY=\n")
+
+    settings = Settings(_env_file=env_file)  # pyright: ignore[reportCallIssue]
+
+    assert resolve_key(settings) == LOCAL_KEY
+
+
+def test_the_env_file_holds_the_langfuse_keys_masked(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "THREADHAVEN_LANGFUSE_PUBLIC_KEY=pk-lf-file\nTHREADHAVEN_LANGFUSE_SECRET_KEY=sk-lf-file\n"
+    )
+
+    settings = Settings(_env_file=env_file)  # pyright: ignore[reportCallIssue]
+
+    assert settings.langfuse_public_key is not None
+    assert settings.langfuse_secret_key is not None
+    assert settings.langfuse_public_key.get_secret_value() == "pk-lf-file"
+    assert settings.langfuse_secret_key.get_secret_value() == "sk-lf-file"
+    assert "sk-lf-file" not in repr(settings)

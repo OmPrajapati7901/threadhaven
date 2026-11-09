@@ -1,6 +1,7 @@
 # ADR-0005: Run the agent loop on LangGraph and LangChain chat models, traced to Langfuse
 
-**Status**: Accepted, amended 2026-11-07 (Langfuse only; LangSmith dropped)
+**Status**: Accepted, amended 2026-11-07 (Langfuse only; LangSmith dropped); Keychain keys
+superseded by ADR-0006 (2026-11-09)
 **Date**: 2026-11-07 (decided by the owner on 2026-11-07; supersedes ADR-0004 in part and amends
 ADR-0001)
 
@@ -84,7 +85,8 @@ Checked on 2026-11-07 with releases at least two weeks old (langgraph 1.2.17, la
    - `langsmith` is still installed, because `langchain-core` depends on it, but no package
      imports it (`.importlinter` contract `no-langsmith`).
    - The callback is built in `apps/api` from settings, with keys read from the Keychain, and is
-     passed into the loop's run config.
+     passed into the loop's run config. (Superseded by ADR-0006, 2026-11-09: the keys come from
+     `.env`, no Keychain.)
    - Code never reads `LANGFUSE_*` (or `LANGSMITH_*`) environment variables.
    - Langfuse gets its own OpenTelemetry tracer provider, so the app's provider (P0-23) is left
      alone.

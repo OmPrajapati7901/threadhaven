@@ -23,9 +23,8 @@ class Settings(BaseSettings):
     model_base_url: str = "http://localhost:11434/v1"  # Ollama; OmniRoute: :20128/v1
     model_name: str = ""  # must be pinned, never "auto"
     model_data_boundary: Literal["local", "plan", "free-tier", "paid-api"] = "local"
-    model_key_ref: str | None = None  # "service/username" in the macOS Keychain
-    # Development fallback when model_key_ref is unset, e.g. from a git-ignored .env file.
-    # The Keychain ref wins; the value is masked in repr and never logged.
+    # Secrets come from the git-ignored .env file or the environment (ADR-0006), as SecretStr:
+    # masked in repr and never logged. No key means "local", for an endpoint that needs none.
     model_api_key: SecretStr | None = None
     fake_script: Path | None = None  # used when model_provider == "fake"
     fake_delay_s: float = 0.0
@@ -37,8 +36,8 @@ class Settings(BaseSettings):
     # LangGraph's checkpointer file (ADR-0005); None means data_dir / "graph.sqlite".
     graph_db_path: Path | None = None
     trace_backends: tuple[Literal["langfuse"], ...] = ()
-    langfuse_public_key_ref: str | None = None  # "service/username" in the Keychain
-    langfuse_secret_key_ref: str | None = None
+    langfuse_public_key: SecretStr | None = None  # required when trace_backends lists langfuse
+    langfuse_secret_key: SecretStr | None = None
     langfuse_base_url: str = "https://cloud.langfuse.com"
 
     def graph_db(self) -> Path:
