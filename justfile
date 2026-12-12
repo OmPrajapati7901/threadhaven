@@ -29,6 +29,26 @@ obs:
     docker run --rm -d --name th-aspire -p 18888:18888 -p 4317:18889 -p 4318:18890 mcr.microsoft.com/dotnet/aspire-dashboard:13.6.1
     @echo "UI: http://localhost:18888  then run: THREADHAVEN_OTLP_ENDPOINT=http://localhost:4318 just dev"
 
+# Start the local Langfuse stack (infra/langfuse) and wait until it answers; traces are kept.
+langfuse-up:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker compose -f infra/langfuse/docker-compose.yml up -d
+    echo "waiting for Langfuse (the first start takes a few minutes)..."
+    for _ in $(seq 1 120); do
+      if curl -fsS -o /dev/null http://localhost:3000/api/public/health; then
+        echo "Langfuse is up: http://localhost:3000  (owner@threadhaven.local / threadhaven-local-1)"
+        exit 0
+      fi
+      sleep 3
+    done
+    echo "Langfuse did not answer within 6 minutes; see: docker compose -f infra/langfuse/docker-compose.yml logs langfuse-web" >&2
+    exit 1
+
+# Stop the local Langfuse stack; its data stays in Docker volumes.
+langfuse-down:
+    docker compose -f infra/langfuse/docker-compose.yml down
+
 # Lint, format check, typecheck, import layers, size limits, tests, and the card log row.
 check:
     uv run ruff check .

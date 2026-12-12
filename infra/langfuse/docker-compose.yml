@@ -1,0 +1,165 @@
+# Self-hosted Langfuse for local development: `just langfuse-up`, `just langfuse-down`.
+#
+# Trimmed from Langfuse's official docker-compose.yml (MIT), copied 2026-11-09 from
+# https://github.com/langfuse/langfuse/blob/main/docker-compose.yml
+# Changes: images pinned, the ai-gateway service dropped, every port bound to 127.0.0.1 and only
+# web and MinIO published, unused settings removed, telemetry off, headless init of one project.
+#
+# LOCAL DEVELOPMENT ONLY. Every password and key below is a fixed, public value (owner decision,
+# 2026-11-09). That is safe only because nothing here is reachable from outside this Mac. Never
+# publish these ports beyond 127.0.0.1 or run this file on a shared host.
+#
+# Login: http://localhost:3000 as owner@threadhaven.local / threadhaven-local-1
+# Threadhaven's .env: THREADHAVEN_LANGFUSE_PUBLIC_KEY=pk-lf-threadhaven-local,
+# THREADHAVEN_LANGFUSE_SECRET_KEY=sk-lf-threadhaven-local,
+# THREADHAVEN_LANGFUSE_BASE_URL=http://localhost:3000
+
+name: threadhaven-langfuse
+
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:3000
+  DATABASE_URL: postgresql://postgres:threadhaven-local@postgres:5432/postgres
+  SALT: threadhaven-local-salt
+  ENCRYPTION_KEY: 41e54c2036321b3f26544625380a24c0a40a86a310787f351068c43bc1c4b7d7
+  TELEMETRY_ENABLED: "false"
+  LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: threadhaven-local
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: threadhaven-local
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: threadhaven-local
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  LANGFUSE_S3_BATCH_EXPORT_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: threadhaven-local
+
+x-depends-on: &langfuse-depends-on
+  postgres:
+    condition: service_healthy
+  minio:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  clickhouse:
+    condition: service_healthy
+
+services:
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.77.0
+    restart: unless-stopped
+    depends_on: *langfuse-depends-on
+    environment: *langfuse-env
+
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:4.77.0
+    restart: unless-stopped
+    depends_on: *langfuse-depends-on
+    ports:
+      - 127.0.0.1:3000:3000
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: threadhaven-local-nextauth-secret
+      # Media uploads go from the SDK straight to MinIO through its host port.
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:9190
+      LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://minio:9000
+      # Headless init: one org, one project with fixed keys, one user. No sign-up needed.
+      LANGFUSE_INIT_ORG_ID: threadhaven
+      LANGFUSE_INIT_ORG_NAME: Threadhaven
+      LANGFUSE_INIT_PROJECT_ID: threadhaven
+      LANGFUSE_INIT_PROJECT_NAME: threadhaven
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-threadhaven-local
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-threadhaven-local
+      LANGFUSE_INIT_USER_EMAIL: owner@threadhaven.local
+      LANGFUSE_INIT_USER_NAME: Owner
+      LANGFUSE_INIT_USER_PASSWORD: threadhaven-local-1
+      AUTH_DISABLE_SIGNUP: "true"
+
+  clickhouse:
+    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: threadhaven-local
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    entrypoint: sh
+    # Create the 'langfuse' bucket before starting the server.
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: threadhaven-local
+    ports:
+      - 127.0.0.1:9190:9000  # not 9090: other local stacks often hold it
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 1s
+      timeout: 5s
+      retries: 5
+      start_period: 1s
+
+  redis:
+    image: docker.io/redis:7
+    restart: unless-stopped
+    command: >
+      --requirepass threadhaven-local
+      --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "threadhaven-local", "--no-auth-warning", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+
+  postgres:
+    image: docker.io/postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: threadhaven-local
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+  clickhouse_data:
+  clickhouse_logs:
+  minio_data:
+  redis_data:
